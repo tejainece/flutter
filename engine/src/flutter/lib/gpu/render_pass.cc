@@ -251,11 +251,21 @@ bool RenderPass::BindTexture(Shader& shader,
   const std::shared_ptr<const Shader::Reflection>& reflection =
       shader.GetReflection();
   recording->Retain(reflection);
-  recording->Retain(texture.GetTexture());
+  const std::shared_ptr<impeller::Texture> ready = texture.GetTexture();
+  const std::shared_ptr<const PendingTexture>& pending = texture.GetPending();
+  if (!ready && !pending) {
+    return false;
+  }
+  if (ready) {
+    recording->Retain(ready);
+  } else {
+    recording->Retain(pending);
+  }
   auto* op = recording->ops.Append<BindTextureOp>();
   op->stage = shader.GetShaderStage();
   op->binding = binding;
-  op->texture = texture.GetTexture().get();
+  op->texture = ready.get();
+  op->pending = pending.get();
   op->sampler_key = impeller::SamplerDescriptor::ToKey(sampler);
   return true;
 }

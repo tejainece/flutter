@@ -354,6 +354,7 @@ void _validateAttachmentSubresource(
   String label,
 ) {
   texture._checkNotDisposed('CommandBuffer.createRenderPass()');
+  texture.format; // Throws if there is nothing to render into yet.
   if (mipLevel < 0 || mipLevel >= texture.mipLevelCount) {
     throw Exception(
       "$label mipLevel ($mipLevel) must be in the range [0, ${texture.mipLevelCount - 1}] for this texture",

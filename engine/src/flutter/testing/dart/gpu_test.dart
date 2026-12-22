@@ -1142,6 +1142,144 @@ void main() async {
     expect(roundTrip.height, 8);
   }, skip: !(impellerEnabled && flutterGpuEnabled));
 
+  /// A [size] pixel square picture filled with [color], drawn some time later.
+  ui.Image undrawnImage(ui.Color color, {int size = 8, bool slow = false}) {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    if (slow) {
+      final blur = ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40);
+      for (var i = 0; i < 20; i++) {
+        canvas.drawRect(ui.Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()), blur);
+      }
+    }
+    canvas.drawPaint(ui.Paint()..color = color);
+    final ui.Picture picture = recorder.endRecording();
+    final ui.Image image = picture.toImageSync(size, size);
+    picture.dispose();
+    return image;
+  }
+
+  /// The first pixel of [texture] drawn over a whole render target, as RGBA.
+  Future<int> sampledPixel(
+    gpu.RenderPipeline pipeline,
+    gpu.Texture texture, {
+    required bool withBindingSet,
+  }) async {
+    final RenderPassState state = createSimpleRenderPass();
+    state.renderPass.bindPipeline(pipeline);
+    final gpu.HostBuffer transients = gpu.gpuContext.createHostBuffer();
+    state.renderPass.bindVertexBuffer(
+      transients.emplace(
+        float32(<double>[
+          -1, -1, 0, 0, 0, 1, 1, 1, 1, //
+          1, -1, 0, 1, 0, 1, 1, 1, 1, //
+          1, 1, 0, 1, 1, 1, 1, 1, 1, //
+          -1, -1, 0, 0, 0, 1, 1, 1, 1, //
+          1, 1, 0, 1, 1, 1, 1, 1, 1, //
+          -1, 1, 0, 0, 1, 1, 1, 1, 1, //
+        ]),
+      ),
+    );
+    final gpu.UniformSlot vertInfo = pipeline.vertexShader.getUniformSlot('VertInfo');
+    final gpu.UniformSlot tex = pipeline.fragmentShader.getUniformSlot('tex');
+    final gpu.BufferView mvp = transients.emplace(mvpUBO(Matrix4.identity()));
+    if (withBindingSet) {
+      state.renderPass.bindSet(
+        gpu.gpuContext.createBindingSet(
+          uniforms: <gpu.UniformSlot, gpu.BufferView>{vertInfo: mvp},
+          textures: <gpu.UniformSlot, gpu.TextureBinding>{tex: gpu.TextureBinding(texture)},
+        ),
+      );
+    } else {
+      state.renderPass.bindUniform(vertInfo, mvp);
+      state.renderPass.bindTexture(tex, texture);
+    }
+    state.renderPass.draw(6);
+    // The recorded draw keeps the picture.
+    texture.dispose();
+    await submitAndWait(state.commandBuffer);
+    final ui.Image image = state.renderTexture.asImage();
+    final ByteData bytes = (await image.toByteData())!;
+    image.dispose();
+    return bytes.getUint32(0);
+  }
+
+  test('Texture.fromImage takes an image that is not drawn yet', () async {
+    // Loaded first, so that nothing below waits before the draw is submitted.
+    final gpu.RenderPipeline pipeline = await createTextureRenderPipeline();
+    for (var i = 0; i < 100; i++) {
+      final int red = 55 + 2 * i;
+      final ui.Image image = undrawnImage(
+        ui.Color.fromARGB(255, red, 0, 255 - red),
+        size: i.isEven ? 8 : 256,
+        slow: i.isOdd,
+      );
+      final texture = gpu.Texture.fromImage(gpu.gpuContext, image);
+      expect(texture.width, image.width);
+      expect(texture.height, image.height);
+      image.dispose();
+      expect(
+        await sampledPixel(pipeline, texture, withBindingSet: i % 4 < 2),
+        (red << 24) | ((255 - red) << 8) | 0xFF,
+      );
+    }
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('An image that is not drawn yet can become a ui.Image again', () async {
+    final ui.Image image = undrawnImage(const ui.Color(0xFF00FF00), size: 512, slow: true);
+    final texture = gpu.Texture.fromImage(gpu.gpuContext, image);
+    image.dispose();
+    final ui.Image again = texture.asImage();
+    texture.dispose();
+    expect(again.width, 512);
+    final ByteData bytes = (await again.toByteData())!;
+    expect(bytes.getUint32(0), 0x00FF00FF);
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('The format of an image is known once it is drawn', () async {
+    final ui.Image image = undrawnImage(const ui.Color(0xFF00FF00), size: 512, slow: true);
+    final texture = gpu.Texture.fromImage(gpu.gpuContext, image);
+    gpu.PixelFormat? early;
+    try {
+      early = texture.format;
+    } on StateError catch (e) {
+      // Not drawn yet, so nothing that needs the format works either.
+      expect(e.message, contains('not known until'));
+    }
+    await image.toByteData();
+    expect(
+      texture.format,
+      anyOf(gpu.PixelFormat.r8g8b8a8UNormInt, gpu.PixelFormat.b8g8r8a8UNormInt),
+    );
+    expect(early, anyOf(isNull, texture.format));
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('A compute shader samples an image that is not drawn yet', () async {
+    if (skipUnlessComputeIsSupported()) {
+      return;
+    }
+    final gpu.ComputePipeline pipeline = await createComputePipeline('ComputeTextureTriangle');
+    final gpu.DeviceBuffer vertices = createTriangleVertexBuffer();
+    // A red channel of 1 scales the triangle to cover the viewport.
+    final ui.Image image = undrawnImage(const ui.Color(0xFFFF0000), size: 512, slow: true);
+    final scaleTexture = gpu.Texture.fromImage(gpu.gpuContext, image);
+    image.dispose();
+    final gpu.CommandBuffer commandBuffer = gpu.gpuContext.createCommandBuffer();
+
+    final gpu.ComputePass computePass = commandBuffer.createComputePass();
+    computePass.bindPipeline(pipeline);
+    computePass.bindTexture(pipeline.shader.getUniformSlot('scale_texture'), scaleTexture);
+    computePass.bindStorageBuffer(
+      pipeline.shader.getStorageBufferSlot('Vertices'),
+      wholeBuffer(vertices),
+    );
+    computePass.dispatch(1);
+    final gpu.Texture texture = await drawComputedTriangle(commandBuffer, wholeBuffer(vertices));
+    await submitAndWait(commandBuffer);
+
+    await expectTriangleCoversViewport(texture, covers: true);
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
   test('Texture.asImage throws when not shader readable', () async {
     final gpu.Texture texture = gpu.gpuContext.createTexture(
       gpu.StorageMode.hostVisible,

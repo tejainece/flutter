@@ -67,7 +67,7 @@ base class Texture extends NativeFieldWrapperClass1 {
   Texture._initialize(
     GpuContext gpuContext,
     this.storageMode,
-    this.format,
+    PixelFormat format,
     this.width,
     this.height,
     this.sampleCount,
@@ -77,7 +77,8 @@ base class Texture extends NativeFieldWrapperClass1 {
     this.enableShaderWriteUsage,
     this.mipLevelCount,
     this.layerCount,
-  ) : _gpuContext = gpuContext {
+  ) : _gpuContext = gpuContext,
+      _format = format {
     if (sampleCount != 1 && sampleCount != 4) {
       throw Exception("Only a sample count of 1 or 4 is currently supported");
     }
@@ -109,7 +110,7 @@ base class Texture extends NativeFieldWrapperClass1 {
     int height,
   ) : _gpuContext = gpuContext,
       storageMode = StorageMode.devicePrivate,
-      format = format,
+      _format = format,
       width = width,
       height = height,
       sampleCount = 1,
@@ -129,17 +130,20 @@ base class Texture extends NativeFieldWrapperClass1 {
   /// the usage of the underlying texture, so it is not guaranteed to be usable
   /// as a render pass attachment.
   ///
-  /// [image] must be backed by a GPU texture. Use an image produced by the
-  /// asynchronous `RepaintBoundary.toImage` (or `Picture.toImage`). An image
-  /// from `toImageSync` rasterizes asynchronously and may not have a texture
-  /// yet when this is called. Throws if [image] has no compatible texture.
+  /// [image] may come from `toImageSync` and not be drawn yet. It is drawn
+  /// before any GPU work submitted after this, so the texture can be sampled
+  /// right away. Until then its [format] is unknown, so reading that, copying
+  /// the texture, writing to it and rendering into it throw a [StateError]. If
+  /// the image cannot be drawn, draws and dispatches that sample it are
+  /// dropped.
+  ///
+  /// Throws if [image] is not backed by a compatible GPU texture.
   factory Texture.fromImage(GpuContext gpuContext, ui.Image image) {
     final Int32List info = _imageTextureInfo(gpuContext, image);
     if (info.length != 11) {
       throw Exception(
         'Texture.fromImage could not wrap the image because it is not backed '
-        'by a compatible GPU texture. Use an image from the asynchronous '
-        'RepaintBoundary.toImage rather than toImageSync.',
+        'by a compatible GPU texture.',
       );
     }
     return Texture._fromImage(gpuContext, image, info);
@@ -151,7 +155,7 @@ base class Texture extends NativeFieldWrapperClass1 {
   Texture._fromImage(GpuContext gpuContext, ui.Image image, Int32List info)
     : _gpuContext = gpuContext,
       storageMode = StorageMode.values[info[0]],
-      format = PixelFormat.values[info[1]],
+      _format = info[1] < 0 ? null : PixelFormat.values[info[1]],
       width = info[2],
       height = info[3],
       sampleCount = info[4],
@@ -170,7 +174,26 @@ base class Texture extends NativeFieldWrapperClass1 {
   GpuContext _gpuContext;
 
   final StorageMode storageMode;
-  final PixelFormat format;
+
+  PixelFormat? _format;
+
+  /// The format of each pixel.
+  ///
+  /// Throws a [StateError] while this wraps a [ui.Image] that is not drawn yet.
+  PixelFormat get format => _format ??= _drawnFormat();
+
+  PixelFormat _drawnFormat() {
+    _checkNotDisposed('Texture.format');
+    final int index = _getFormat();
+    if (index < 0) {
+      throw StateError(
+        'The format of this Texture is not known until the image it wraps is '
+        'drawn. Use an image from Picture.toImage to know it at once.',
+      );
+    }
+    return PixelFormat.values[index];
+  }
+
   final int width;
   final int height;
   final int sampleCount;
@@ -353,6 +376,11 @@ base class Texture extends NativeFieldWrapperClass1 {
     symbol: 'InternalFlutterGpu_Texture_AsImage',
   )
   external ui.Image _asImage();
+
+  @Native<Int Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_Texture_GetFormat',
+  )
+  external int _getFormat();
 
   @Native<Handle Function(Pointer<Void>, Handle)>(
     symbol: 'InternalFlutterGpu_Texture_ImageTextureInfo',

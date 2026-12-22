@@ -119,7 +119,8 @@ bool BindingSet::AddStorageBuffer(
 bool BindingSet::AddTexture(Shader& shader,
                             int uniform_texture_index,
                             std::shared_ptr<const impeller::Texture> texture,
-                            const impeller::SamplerDescriptor& sampler) {
+                            const impeller::SamplerDescriptor& sampler,
+                            std::shared_ptr<const PendingTexture> pending) {
   if (!IsBindableStage(shader.GetShaderStage())) {
     return false;
   }
@@ -128,7 +129,7 @@ bool BindingSet::AddTexture(Shader& shader,
   if (!texture_binding) {
     return false;
   }
-  if (!texture) {
+  if (!texture && !pending) {
     return false;
   }
 
@@ -139,6 +140,7 @@ bool BindingSet::AddTexture(Shader& shader,
       .slot = texture_binding->slot,
       .metadata = &texture_binding->metadata,
       .texture = std::move(texture),
+      .pending = std::move(pending),
       .sampler_key = impeller::SamplerDescriptor::ToKey(sampler),
   });
   return true;
@@ -222,8 +224,10 @@ bool InternalFlutterGpu_BindingSet_AddTexture(
       flutter::gpu::ToImpellerSamplerDescriptor(
           min_filter, mag_filter, mip_filter, width_address_mode,
           height_address_mode, max_anisotropy);
-  return wrapper->AddTexture(*shader, uniform_texture_index,
-                             texture->GetTexture(), sampler_desc);
+  // Settles which of the two is set before both are read.
+  std::shared_ptr<const impeller::Texture> ready = texture->GetTexture();
+  return wrapper->AddTexture(*shader, uniform_texture_index, std::move(ready),
+                             sampler_desc, texture->GetPending());
 }
 
 void InternalFlutterGpu_BindingSet_Clear(flutter::gpu::BindingSet* wrapper) {

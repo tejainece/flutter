@@ -17,6 +17,7 @@
 #include "flutter/lib/gpu/pipeline_state.h"
 #include "flutter/lib/gpu/render_pipeline.h"
 #include "flutter/lib/gpu/shader.h"
+#include "flutter/lib/gpu/texture.h"
 #include "impeller/core/device_buffer.h"
 #include "impeller/core/formats.h"
 #include "impeller/core/shader_types.h"
@@ -82,7 +83,10 @@ struct BindUniformOp : Op<RecordedOp::kBindUniform> {
 struct BindTextureOp : Op<RecordedOp::kBindTexture> {
   impeller::ShaderStage stage;
   const Shader::TextureBinding* binding;
+  /// Null when [pending] is set.
   const impeller::Texture* texture;
+  /// Null when [texture] is set.
+  const PendingTexture* pending;
   /// A `SamplerDescriptor::ToKey` key.
   uint64_t sampler_key;
 };
@@ -145,7 +149,10 @@ struct BindComputeBufferOp : Op<RecordedOp::kBindComputeBuffer> {
 struct BindComputeTextureOp : Op<RecordedOp::kBindComputeTexture> {
   const impeller::SampledImageSlot* slot;
   const impeller::ShaderMetadata* metadata;
+  /// Null when [pending] is set.
   const impeller::Texture* texture;
+  /// Null when [texture] is set.
+  const PendingTexture* pending;
   uint64_t sampler_key;
 };
 

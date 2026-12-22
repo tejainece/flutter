@@ -80,12 +80,15 @@ class ComputePass : public RefCountedDartWrappable<ComputePass> {
       size_t offset_in_bytes,
       size_t length_in_bytes);
 
-  /// The texture counterpart to `BindUniform`. Returns an error if the
-  /// texture is null. The sampler is resolved when the pass is replayed.
-  absl::Status BindTexture(const Shader& shader,
-                           const Shader::TextureBinding* binding,
-                           std::shared_ptr<const impeller::Texture> texture,
-                           const impeller::SamplerDescriptor& sampler);
+  /// The texture counterpart to `BindUniform`. Takes [texture], or [pending]
+  /// when it is not drawn yet. Returns an error if both are null. The sampler
+  /// is resolved when the pass is replayed.
+  absl::Status BindTexture(
+      const Shader& shader,
+      const Shader::TextureBinding* binding,
+      std::shared_ptr<const impeller::Texture> texture,
+      const impeller::SamplerDescriptor& sampler,
+      std::shared_ptr<const PendingTexture> pending = nullptr);
 
   /// The number of binding set slots a pass can hold at once. Mirrors
   /// `ComputePass.maxBindingSets` in `gpu/lib/src/compute_pass.dart`.
@@ -118,6 +121,7 @@ class ComputePass : public RefCountedDartWrappable<ComputePass> {
   /// A texture bound individually, with the sampler to read it with.
   struct TextureBinding {
     std::shared_ptr<const impeller::Texture> texture;
+    std::shared_ptr<const PendingTexture> pending;
     /// A `SamplerDescriptor::ToKey` key.
     uint64_t sampler_key = 0;
   };

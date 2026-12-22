@@ -62,6 +62,9 @@ class PassReplayer {
 
   void Draw(impeller::RenderPass& pass, const DrawOp& op);
 
+  /// Whether a bound texture's picture could not be drawn.
+  bool HasFailedTexture() const;
+
   impeller::Context& context_;
 
   // The state bound at the current point in the pass. The ops are stable in

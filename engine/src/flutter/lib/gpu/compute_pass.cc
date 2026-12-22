@@ -146,17 +146,19 @@ absl::Status ComputePass::BindTexture(
     const Shader& shader,
     const Shader::TextureBinding* binding,
     std::shared_ptr<const impeller::Texture> texture,
-    const impeller::SamplerDescriptor& sampler) {
+    const impeller::SamplerDescriptor& sampler,
+    std::shared_ptr<const PendingTexture> pending) {
   if (absl::Status status = ValidateBinding(shader, binding); !status.ok()) {
     return status;
   }
-  if (!texture) {
+  if (!texture && !pending) {
     return absl::InvalidArgumentError("The texture is null.");
   }
   texture_bindings_.insert_or_assign(
       &binding->metadata,
       TextureBinding{
           .texture = std::move(texture),
+          .pending = std::move(pending),
           .sampler_key = impeller::SamplerDescriptor::ToKey(sampler),
       });
   bindings_dirty_ = true;
@@ -316,14 +318,17 @@ absl::Status ComputePass::ApplyBindings(const Shader& shader) {
        const Shader::TextureBinding* binding = shader.GetUniformTextureAt(i);
        i++) {
     std::shared_ptr<const impeller::Texture> texture;
+    std::shared_ptr<const PendingTexture> pending;
     uint64_t sampler_key = 0;
     if (auto found = texture_bindings_.find(&binding->metadata);
         found != texture_bindings_.end()) {
       texture = found->second.texture;
+      pending = found->second.pending;
       sampler_key = found->second.sampler_key;
     } else if (const BindingSet::TextureBinding* set_binding =
                    FindTextureInSets(binding_sets_, &binding->metadata)) {
       texture = set_binding->texture;
+      pending = set_binding->pending;
       sampler_key = set_binding->sampler_key;
     } else {
       return missing("texture", binding->metadata.name);
@@ -335,8 +340,13 @@ absl::Status ComputePass::ApplyBindings(const Shader& shader) {
     op->slot = &binding->slot;
     op->metadata = &binding->metadata;
     op->texture = texture.get();
+    op->pending = pending.get();
     op->sampler_key = sampler_key;
-    recording->Retain(std::move(texture));
+    if (texture) {
+      recording->Retain(std::move(texture));
+    } else {
+      recording->Retain(std::move(pending));
+    }
   }
 
   return absl::OkStatus();
@@ -486,12 +496,15 @@ bool InternalFlutterGpu_ComputePass_BindTextureIndexed(
     int width_address_mode,
     int height_address_mode,
     int max_anisotropy) {
+  // Settles which of the two is set before both are read.
+  std::shared_ptr<const impeller::Texture> ready = texture->GetTexture();
   return wrapper
       ->BindTexture(*shader, shader->GetUniformTextureAt(uniform_texture_index),
-                    texture->GetTexture(),
+                    std::move(ready),
                     flutter::gpu::ToImpellerSamplerDescriptor(
                         min_filter, mag_filter, mip_filter, width_address_mode,
-                        height_address_mode, max_anisotropy))
+                        height_address_mode, max_anisotropy),
+                    texture->GetPending())
       .ok();
 }
 

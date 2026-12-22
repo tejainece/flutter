@@ -53,7 +53,10 @@ class BindingSet : public RefCountedDartWrappable<BindingSet> {
     impeller::ShaderStage stage = impeller::ShaderStage::kUnknown;
     impeller::SampledImageSlot slot{};
     const impeller::ShaderMetadata* metadata = nullptr;
+    /// Null when `pending` is set.
     std::shared_ptr<const impeller::Texture> texture;
+    /// Null when `texture` is set.
+    std::shared_ptr<const PendingTexture> pending;
     /// A `SamplerDescriptor::ToKey` key, resolved through the context's
     /// sampler library when the set is encoded, on the thread that encodes.
     uint64_t sampler_key = 0;
@@ -93,11 +96,13 @@ class BindingSet : public RefCountedDartWrappable<BindingSet> {
       size_t offset_in_bytes,
       size_t length_in_bytes);
 
-  /// The texture counterpart to `AddUniform`.
+  /// The texture counterpart to `AddUniform`. Takes [texture], or [pending]
+  /// when it is not drawn yet.
   bool AddTexture(Shader& shader,
                   int uniform_texture_index,
                   std::shared_ptr<const impeller::Texture> texture,
-                  const impeller::SamplerDescriptor& sampler);
+                  const impeller::SamplerDescriptor& sampler,
+                  std::shared_ptr<const PendingTexture> pending = nullptr);
 
   /// Drops every binding so the set can be repopulated. Used when a shader
   /// reload replaces the reflection data the bindings resolved against.

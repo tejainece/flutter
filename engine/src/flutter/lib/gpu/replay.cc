@@ -38,6 +38,14 @@ impeller::BufferView Borrow(const impeller::DeviceBuffer* buffer,
   return impeller::BufferView(Unowned(buffer), impeller::Range(offset, length));
 }
 
+// The texture to bind, or null if its picture could not be drawn. The
+// recording or binding set that holds [pending] keeps it alive.
+std::shared_ptr<const impeller::Texture> Ready(
+    const impeller::Texture* texture,
+    const PendingTexture* pending) {
+  return Unowned(pending ? pending->GetTexture().get() : texture);
+}
+
 template <typename T>
 const T& As(const OpHeader& header) {
   return static_cast<const T&>(header);
@@ -83,8 +91,34 @@ void PassReplayer::SetPipelineState(PassRecording& recording,
   }
 }
 
+bool PassReplayer::HasFailedTexture() const {
+  for (const BindingSet::Contents* set : sets_) {
+    if (!set) {
+      continue;
+    }
+    for (const BindingSet::TextureBinding& texture : set->texture_bindings) {
+      if (texture.stage != impeller::ShaderStage::kCompute && texture.pending &&
+          !texture.pending->GetTexture()) {
+        return true;
+      }
+    }
+  }
+  return std::any_of(textures_.begin(), textures_.end(),
+                     [](const BindTextureOp* texture) {
+                       return texture->pending &&
+                              !texture->pending->GetTexture();
+                     });
+}
+
 void PassReplayer::Draw(impeller::RenderPass& pass, const DrawOp& op) {
   if (!pipeline_) {
+    return;
+  }
+  // Checked before anything is bound, since bindings stay on the pass until
+  // the next draw.
+  if (HasFailedTexture()) {
+    VALIDATION_LOG << "Dropped a recorded draw that samples an image that "
+                      "could not be drawn.";
     return;
   }
   pass.SetPipeline(pipeline_);
@@ -108,7 +142,8 @@ void PassReplayer::Draw(impeller::RenderPass& pass, const DrawOp& op) {
         continue;
       }
       pass.BindResource(texture.stage, impeller::DescriptorType::kSampledImage,
-                        texture.slot, texture.metadata, texture.texture,
+                        texture.slot, texture.metadata,
+                        Ready(texture.texture.get(), texture.pending.get()),
                         GetSampler(texture.sampler_key));
     }
   }
@@ -121,7 +156,7 @@ void PassReplayer::Draw(impeller::RenderPass& pass, const DrawOp& op) {
   for (const BindTextureOp* texture : textures_) {
     pass.BindResource(texture->stage, impeller::DescriptorType::kSampledImage,
                       texture->binding->slot, &texture->binding->metadata,
-                      Unowned(texture->texture),
+                      Ready(texture->texture, texture->pending),
                       GetSampler(texture->sampler_key));
   }
 
@@ -227,26 +262,52 @@ void PassReplayer::ReplayRender(PassRecording& recording,
 bool PassReplayer::ReplayCompute(const PassRecording& recording,
                                  impeller::ComputePass& pass) {
   bool success = true;
+  // Every binding is recorded again whenever one changes, so what failed for
+  // one dispatch holds until the next binds.
+  bool failed_texture = false;
+  bool dispatched = false;
+  auto begin_bind = [&]() {
+    if (dispatched) {
+      dispatched = false;
+      failed_texture = false;
+    }
+  };
   recording.ops.ForEach([&](const OpHeader& header) {
     switch (header.op) {
       case RecordedOp::kSetComputePipeline:
+        // Its bindings follow, if it has any.
+        failed_texture = false;
         pass.SetPipeline(Unowned(As<SetComputePipelineOp>(header).pipeline));
         break;
       case RecordedOp::kBindComputeBuffer: {
+        begin_bind();
         const auto& op = As<BindComputeBufferOp>(header);
         pass.BindResource(impeller::ShaderStage::kCompute, op.type, *op.slot,
                           op.metadata, Borrow(op.buffer, op.offset, op.length));
         break;
       }
       case RecordedOp::kBindComputeTexture: {
+        begin_bind();
         const auto& op = As<BindComputeTextureOp>(header);
+        std::shared_ptr<const impeller::Texture> texture =
+            Ready(op.texture, op.pending);
+        if (!texture) {
+          failed_texture = true;
+          break;
+        }
         pass.BindResource(impeller::ShaderStage::kCompute,
                           impeller::DescriptorType::kSampledImage, *op.slot,
-                          op.metadata, Unowned(op.texture),
+                          op.metadata, std::move(texture),
                           GetSampler(op.sampler_key));
         break;
       }
       case RecordedOp::kDispatch: {
+        dispatched = true;
+        if (failed_texture) {
+          VALIDATION_LOG << "Dropped a recorded dispatch that reads an image "
+                            "that could not be drawn.";
+          break;
+        }
         const auto& op = As<DispatchOp>(header);
         if (auto status =
                 pass.Compute({op.workgroup_count[0], op.workgroup_count[1],

@@ -40,15 +40,24 @@ IMPLEMENT_WRAPPERTYPEINFO(flutter_gpu, Texture);
 Texture::Texture(std::shared_ptr<impeller::Texture> texture)
     : texture_(std::move(texture)) {}
 
+Texture::Texture(std::shared_ptr<const PendingTexture> pending)
+    : pending_(std::move(pending)) {}
+
 Texture::~Texture() = default;
 
 std::shared_ptr<impeller::Texture> Texture::GetTexture() {
+  if (!texture_ && pending_) {
+    texture_ = pending_->GetTexture();
+    if (texture_) {
+      pending_ = nullptr;
+    }
+  }
   return texture_;
 }
 
 size_t Texture::GetAllocationSize() const {
   if (!texture_) {
-    return 0;
+    return pending_ ? pending_->GetAllocationSize() : 0;
   }
   const impeller::TextureDescriptor& desc = texture_->GetTextureDescriptor();
   if (desc.storage_mode == impeller::StorageMode::kDeviceTransient) {
@@ -63,6 +72,7 @@ size_t Texture::GetAllocationSize() const {
 
 void Texture::Dispose() {
   texture_.reset();
+  pending_.reset();
   // A surface disposes the textures of its past frames, whose wrappers may
   // have been collected already.
   Dart_WeakPersistentHandle wrapper = dart_wrapper();
@@ -119,6 +129,10 @@ bool Texture::Overwrite(Context& gpu_context,
                         const tonic::DartByteData& source_bytes,
                         uint32_t mip_level,
                         uint32_t slice) {
+  if (!GetTexture()) {
+    FML_LOG(ERROR) << "Cannot overwrite a texture that is not drawn yet.";
+    return false;
+  }
   const uint8_t* data = static_cast<const uint8_t*>(source_bytes.data());
   const size_t length = source_bytes.length_in_bytes();
 
@@ -159,13 +173,42 @@ bool Texture::Overwrite(Context& gpu_context,
 }
 
 #if IMPELLER_SUPPORTS_RENDERING
-// Extracts the impeller::Texture that backs the ui.Image `image_wrapper`.
-// Returns nullptr if the image is not backed by a Flutter GPU compatible
-// texture, for example a non-Impeller image or a deferred image (from
-// Picture.toImageSync) that has not finished rasterizing yet.
-static std::shared_ptr<impeller::Texture> GetTextureFromImage(
-    Context* gpu_context,
-    Dart_Handle image_wrapper) {
+namespace {
+
+class PendingImageTexture final : public PendingTexture {
+ public:
+  explicit PendingImageTexture(sk_sp<flutter::DlImage> image)
+      : image_(std::move(image)) {}
+
+  // |PendingTexture|
+  std::shared_ptr<impeller::Texture> GetTexture() const override {
+    // Resolved without a renderer. Building one here would create the whole
+    // content context, pipelines included, on the calling thread.
+    return image_->asImpellerImage()->GetResolvedTexture();
+  }
+
+  // |PendingTexture|
+  Dart_Handle AsImage() const override {
+    auto image = flutter::CanvasImage::Create();
+    image->set_image(image_);
+    return image->CreateOuterWrapping();
+  }
+
+  // |PendingTexture|
+  size_t GetAllocationSize() const override {
+    return image_->GetApproximateByteSize();
+  }
+
+ private:
+  const sk_sp<flutter::DlImage> image_;
+};
+
+}  // namespace
+
+// Extracts the image that backs the ui.Image `image_wrapper`. Returns nullptr
+// if it is not an Impeller image.
+static sk_sp<flutter::DlImage> GetImpellerImage(Context* gpu_context,
+                                                Dart_Handle image_wrapper) {
   if (gpu_context == nullptr || Dart_IsNull(image_wrapper)) {
     return nullptr;
   }
@@ -180,16 +223,10 @@ static std::shared_ptr<impeller::Texture> GetTextureFromImage(
     return nullptr;
   }
   sk_sp<flutter::DlImage> dl_image = canvas_image->image();
-  if (!dl_image) {
+  if (!dl_image || !dl_image->asImpellerImage()) {
     return nullptr;
   }
-  const impeller::DlImageImpeller* impeller_image = dl_image->asImpellerImage();
-  if (!impeller_image) {
-    return nullptr;
-  }
-  // Resolved without a renderer. Building one here would create the whole
-  // content context, pipelines included, on the calling thread.
-  return impeller_image->GetResolvedTexture();
+  return dl_image;
 }
 #endif
 
@@ -198,6 +235,9 @@ Dart_Handle Texture::AsImage() const {
   // Impeller is disabled, it's impossible to get here anyhow, so just ifdef it
   // out.
 #if IMPELLER_SUPPORTS_RENDERING
+  if (pending_) {
+    return pending_->AsImage();
+  }
   auto image = flutter::CanvasImage::Create();
   // Flutter GPU writes this texture on the raster thread, so consumers that
   // read it elsewhere (Image.toByteData encodes on IO) must queue behind
@@ -306,23 +346,44 @@ void InternalFlutterGpu_Texture_Dispose(flutter::gpu::Texture* wrapper) {
   wrapper->Dispose();
 }
 
+int InternalFlutterGpu_Texture_GetFormat(flutter::gpu::Texture* wrapper) {
+  const std::shared_ptr<impeller::Texture> texture = wrapper->GetTexture();
+  return texture ? static_cast<int>(flutter::gpu::FromImpellerPixelFormat(
+                       texture->GetTextureDescriptor().format))
+                 : -1;
+}
+
 Dart_Handle InternalFlutterGpu_Texture_ImageTextureInfo(
     flutter::gpu::Context* gpu_context,
     Dart_Handle image_wrapper) {
 #if IMPELLER_SUPPORTS_RENDERING
-  auto texture = flutter::gpu::GetTextureFromImage(gpu_context, image_wrapper);
-  if (!texture) {
+  const sk_sp<flutter::DlImage> image =
+      flutter::gpu::GetImpellerImage(gpu_context, image_wrapper);
+  if (!image) {
     return Dart_NewTypedData(Dart_TypedData_kInt32, 0);
   }
-  const impeller::TextureDescriptor& desc = texture->GetTextureDescriptor();
+  const std::shared_ptr<impeller::Texture> texture =
+      image->asImpellerImage()->GetResolvedTexture();
+  impeller::TextureDescriptor desc;
+  if (texture) {
+    desc = texture->GetTextureDescriptor();
+  } else {
+    // What a picture is drawn into, apart from the format, which the raster
+    // thread picks.
+    desc.storage_mode = impeller::StorageMode::kDevicePrivate;
+    desc.size = {image->GetSize().width, image->GetSize().height};
+    desc.usage = impeller::TextureUsage::kRenderTarget |
+                 impeller::TextureUsage::kShaderRead;
+  }
   const impeller::TextureUsageMask usage = desc.usage;
 
   // Layout must match the parsing in the Dart `Texture._fromImage`.
   int32_t values[11];
   values[0] = static_cast<int32_t>(
       flutter::gpu::FromImpellerStorageMode(desc.storage_mode));
-  values[1] =
-      static_cast<int32_t>(flutter::gpu::FromImpellerPixelFormat(desc.format));
+  values[1] = texture ? static_cast<int32_t>(
+                            flutter::gpu::FromImpellerPixelFormat(desc.format))
+                      : -1;
   values[2] = static_cast<int32_t>(desc.size.width);
   values[3] = static_cast<int32_t>(desc.size.height);
   values[4] = static_cast<int32_t>(desc.sample_count);
@@ -360,11 +421,16 @@ bool InternalFlutterGpu_Texture_InitializeFromImage(
     flutter::gpu::Context* gpu_context,
     Dart_Handle image_wrapper) {
 #if IMPELLER_SUPPORTS_RENDERING
-  auto texture = flutter::gpu::GetTextureFromImage(gpu_context, image_wrapper);
-  if (!texture) {
+  sk_sp<flutter::DlImage> image =
+      flutter::gpu::GetImpellerImage(gpu_context, image_wrapper);
+  if (!image) {
     return false;
   }
-  auto res = fml::MakeRefCounted<flutter::gpu::Texture>(std::move(texture));
+  auto res = fml::MakeRefCounted<flutter::gpu::Texture>(
+      std::make_shared<const flutter::gpu::PendingImageTexture>(
+          std::move(image)));
+  // Takes the texture now if it is there already.
+  res->GetTexture();
   res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
   return true;
 #else
