@@ -154,7 +154,40 @@ base class CommandBuffer extends NativeFieldWrapperClass1 {
 
   /// Throws a [StateError] if [submit] was already called. [method] names the
   /// rejected call.
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed CommandBuffer.');
+    }
+  }
+
+  /// Frees what this command buffer holds without waiting for the garbage collector.
+  ///
+  /// Work that was submitted still runs. If this was never submitted, its work
+  /// is dropped, and its open pass ends.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    final _CommandBufferPass? pass = _openPass;
+    _openPass = null;
+    pass?._markEnded('CommandBuffer.dispose()');
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_CommandBuffer_Dispose',
+  )
+  external void _dispose();
+
   void _checkNotSubmitted(String method) {
+    _checkNotDisposed(method);
     if (_submitted) {
       throw StateError(
         '$method was called after the CommandBuffer was submitted.',
@@ -218,6 +251,10 @@ base class CommandBuffer extends NativeFieldWrapperClass1 {
   /// [StateError] if this command buffer was already submitted.
   void copyBufferToTexture(BufferView source, TextureRegion destination) {
     _checkNotSubmitted('CommandBuffer.copyBufferToTexture()');
+    source.buffer._checkNotDisposed('CommandBuffer.copyBufferToTexture()');
+    destination.texture._checkNotDisposed(
+      'CommandBuffer.copyBufferToTexture()',
+    );
     destination._validate();
     if (source.offsetInBytes < 0 ||
         source.lengthInBytes < 0 ||
@@ -260,6 +297,8 @@ base class CommandBuffer extends NativeFieldWrapperClass1 {
   /// [StateError] if this command buffer was already submitted.
   void copyTextureToBuffer(TextureRegion source, BufferView destination) {
     _checkNotSubmitted('CommandBuffer.copyTextureToBuffer()');
+    source.texture._checkNotDisposed('CommandBuffer.copyTextureToBuffer()');
+    destination.buffer._checkNotDisposed('CommandBuffer.copyTextureToBuffer()');
     source._validate(allowMipAndSlice: false);
     if (destination.offsetInBytes < 0 ||
         destination.lengthInBytes < 0 ||
@@ -302,6 +341,10 @@ base class CommandBuffer extends NativeFieldWrapperClass1 {
     TextureDestinationRegion destination,
   ) {
     _checkNotSubmitted('CommandBuffer.copyTextureToTexture()');
+    source.texture._checkNotDisposed('CommandBuffer.copyTextureToTexture()');
+    destination.texture._checkNotDisposed(
+      'CommandBuffer.copyTextureToTexture()',
+    );
     source._validate(allowMipAndSlice: false);
     destination._validate(source);
     if (source.texture.format != destination.texture.format) {
@@ -340,6 +383,7 @@ base class CommandBuffer extends NativeFieldWrapperClass1 {
   /// `false` when it could not be encoded or submitted. A command buffer can
   /// be submitted once, and counts as submitted even if this throws.
   void submit({CompletionCallback? completionCallback}) {
+    _checkNotDisposed('CommandBuffer.submit()');
     if (_submitted) {
       throw StateError('CommandBuffer has already been submitted.');
     }

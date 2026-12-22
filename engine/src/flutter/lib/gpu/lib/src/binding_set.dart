@@ -51,9 +51,42 @@ base class BindingSet extends NativeFieldWrapperClass1 {
   }
 
   final GpuContext _gpuContext;
-  final Map<UniformSlot, BufferView> _uniforms;
-  final Map<UniformSlot, TextureBinding> _textures;
-  final Map<StorageBufferSlot, BufferView> _storageBuffers;
+  Map<UniformSlot, BufferView> _uniforms;
+  Map<UniformSlot, TextureBinding> _textures;
+  Map<StorageBufferSlot, BufferView> _storageBuffers;
+
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed BindingSet.');
+    }
+  }
+
+  /// Frees what this set holds without waiting for the garbage collector.
+  ///
+  /// A set keeps its textures and buffers alive, even disposed ones, until it
+  /// is disposed itself. Draws and dispatches that already use the set still
+  /// finish correctly.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _uniforms = const <UniformSlot, BufferView>{};
+    _textures = const <UniformSlot, TextureBinding>{};
+    _storageBuffers = const <StorageBufferSlot, BufferView>{};
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_BindingSet_Dispose',
+  )
+  external void _dispose();
 
   /// The shader reload epoch the native bindings were resolved against. A
   /// reload replaces the reflection data they point at, so the set is
@@ -74,6 +107,7 @@ base class BindingSet extends NativeFieldWrapperClass1 {
         );
       }
       final BufferView view = entry.value;
+      view.buffer._checkNotDisposed('BindingSet');
       if (!_addUniform(
         slot.shader,
         structIndex,
@@ -95,6 +129,7 @@ base class BindingSet extends NativeFieldWrapperClass1 {
         );
       }
       final TextureBinding binding = entry.value;
+      binding.texture._checkNotDisposed('BindingSet');
       final SamplerOptions sampler = binding.sampler ?? SamplerOptions();
       _validateBindableTexture(binding.texture);
       sampler._validate();
@@ -119,6 +154,7 @@ base class BindingSet extends NativeFieldWrapperClass1 {
         in _storageBuffers.entries) {
       final StorageBufferSlot slot = entry.key;
       final BufferView view = entry.value;
+      view.buffer._checkNotDisposed('BindingSet');
       final int storageBufferIndex = slot._validateView(view, storageAlignment);
       if (!_addStorageBuffer(
         slot.shader,

@@ -34,6 +34,36 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
     return _valid;
   }
 
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed DeviceBuffer.');
+    }
+  }
+
+  /// Frees the GPU memory of this buffer without waiting for the garbage collector.
+  ///
+  /// GPU work that already uses the buffer still finishes correctly, whether or
+  /// not it was submitted, and the memory is freed once it has.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _valid = false;
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_DeviceBuffer_Dispose',
+  )
+  external void _dispose();
+
   /// Creates a new DeviceBuffer.
   DeviceBuffer._initialize(
     GpuContext gpuContext,
@@ -136,6 +166,7 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
   /// Returns [true] if the write was successful, or [false] if the write
   /// failed due to an internal error.
   bool overwrite(ByteData sourceBytes, {int destinationOffsetInBytes = 0}) {
+    _checkNotDisposed('DeviceBuffer.overwrite()');
     if (storageMode != StorageMode.hostVisible) {
       throw Exception(
         'DeviceBuffer.overwrite can only be used with DeviceBuffers that are host visible',
@@ -163,6 +194,7 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
   /// On devices with coherent host memory (memory shared between the CPU and
   /// GPU), this method is a no-op.
   void flush({int offsetInBytes = 0, int lengthInBytes = -1}) {
+    _checkNotDisposed('DeviceBuffer.flush()');
     if (storageMode != StorageMode.hostVisible) {
       throw Exception(
         'DeviceBuffer.flush can only be used with DeviceBuffers that are host visible',

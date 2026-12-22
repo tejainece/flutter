@@ -28,6 +28,13 @@ class DeviceBuffer : public RefCountedDartWrappable<DeviceBuffer> {
   bool Overwrite(const tonic::DartByteData& source_bytes,
                  size_t destination_offset_in_bytes);
 
+  /// The bytes of GPU memory the buffer holds, for the garbage collector.
+  size_t GetAllocationSize() const;
+
+  /// Lets go of the buffer and of the Dart wrapper. Recordings that use the
+  /// buffer keep it alive.
+  void Dispose();
+
  private:
   std::shared_ptr<impeller::DeviceBuffer> device_buffer_;
 
@@ -67,6 +74,10 @@ extern bool InternalFlutterGpu_DeviceBuffer_Flush(
     flutter::gpu::DeviceBuffer* wrapper,
     int offset_in_bytes,
     int size_in_bytes);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_DeviceBuffer_Dispose(
+    flutter::gpu::DeviceBuffer* wrapper);
 
 }  // extern "C"
 

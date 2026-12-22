@@ -353,6 +353,7 @@ void _validateAttachmentSubresource(
   int slice,
   String label,
 ) {
+  texture._checkNotDisposed('CommandBuffer.createRenderPass()');
   if (mipLevel < 0 || mipLevel >= texture.mipLevelCount) {
     throw Exception(
       "$label mipLevel ($mipLevel) must be in the range [0, ${texture.mipLevelCount - 1}] for this texture",
@@ -472,6 +473,7 @@ base class RenderPass extends NativeFieldWrapperClass1
   /// a copy, or is submitted, so calling this is optional. Calling it on a pass
   /// that has already ended does nothing.
   void end() {
+    _checkNotDisposed('RenderPass.end()');
     if (_endedBy != null) {
       return;
     }
@@ -483,7 +485,38 @@ base class RenderPass extends NativeFieldWrapperClass1
     }
   }
 
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed RenderPass.');
+    }
+  }
+
+  /// Frees what this pass holds without waiting for the garbage collector.
+  ///
+  /// Ends the pass if it is still open. The work it recorded still runs when
+  /// its command buffer is submitted.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    end();
+    _disposed = true;
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_RenderPass_Dispose',
+  )
+  external void _dispose();
+
   void _checkNotEnded() {
+    _checkNotDisposed('RenderPass');
     final String? endedBy = _endedBy;
     if (endedBy != null) {
       throw StateError('This RenderPass was ended by $endedBy.');
@@ -525,6 +558,7 @@ base class RenderPass extends NativeFieldWrapperClass1
         'bindVertexBuffer slot must be in [0, $_kMaxVertexBufferSlots)',
       );
     }
+    bufferView.buffer._checkNotDisposed('RenderPass.bindVertexBuffer()');
     _checkBufferView(bufferView);
     _boundVertexSlotsMask |= 1 << slot;
     if (slot > _maxBoundVertexSlot) {
@@ -544,6 +578,7 @@ base class RenderPass extends NativeFieldWrapperClass1
   /// is passed separately, to [drawIndexed].
   void bindIndexBuffer(BufferView bufferView, IndexType indexType) {
     _checkNotEnded();
+    bufferView.buffer._checkNotDisposed('RenderPass.bindIndexBuffer()');
     _checkBufferView(bufferView);
     final int indexSize = switch (indexType) {
       IndexType.int16 => 2,
@@ -560,6 +595,7 @@ base class RenderPass extends NativeFieldWrapperClass1
 
   void bindUniform(UniformSlot slot, BufferView bufferView) {
     _checkNotEnded();
+    bufferView.buffer._checkNotDisposed('RenderPass.bindUniform()');
     // The slot's index is resolved once and cached, so steady-state binds
     // pass an integer across the native boundary instead of the name.
     int uniformStructIndex = slot._resolvedStructIndex;
@@ -590,6 +626,7 @@ base class RenderPass extends NativeFieldWrapperClass1
       sampler = SamplerOptions();
     }
 
+    texture._checkNotDisposed('RenderPass.bindTexture()');
     _validateBindableTexture(texture);
     sampler._validate();
 
@@ -638,6 +675,7 @@ base class RenderPass extends NativeFieldWrapperClass1
         'bindSet slot must be in [0, $maxBindingSets)',
       );
     }
+    bindingSet._checkNotDisposed('RenderPass.bindSet()');
     bindingSet._syncReloadEpoch();
     _bindSet(bindingSet, slot);
   }

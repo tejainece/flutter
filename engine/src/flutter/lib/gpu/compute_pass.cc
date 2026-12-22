@@ -23,10 +23,15 @@ IMPLEMENT_WRAPPERTYPEINFO(flutter_gpu, ComputePass);
 
 ComputePass::ComputePass() = default;
 
-ComputePass::~ComputePass() = default;
+ComputePass::~ComputePass() {
+  if (command_buffer_) {
+    command_buffer_->ReleaseOwner(this);
+  }
+}
 
 absl::Status ComputePass::Begin(flutter::gpu::CommandBuffer& command_buffer) {
-  if (!command_buffer.BeginPass(PassRecording::Kind::kCompute, this)) {
+  if (!command_buffer.BeginPass(PassRecording::Kind::kCompute, this,
+                                [this]() { ReleaseResources(); })) {
     return absl::InternalError("Failed to begin ComputePass.");
   }
   context_ = command_buffer.GetContext();
@@ -35,9 +40,23 @@ absl::Status ComputePass::Begin(flutter::gpu::CommandBuffer& command_buffer) {
 }
 
 void ComputePass::End() {
-  if (command_buffer_) {
-    command_buffer_->EndPass(this);
+  // Ending the pass drops its reference to the command buffer.
+  if (fml::RefPtr<CommandBuffer> command_buffer = command_buffer_) {
+    command_buffer->EndPass(this);
   }
+}
+
+void ComputePass::Dispose() {
+  End();
+  ReleaseResources();
+  ClearDartWrapper();  // May delete this.
+}
+
+void ComputePass::ReleaseResources() {
+  ClearBindings();
+  pipeline_ = nullptr;
+  bound_pipeline_ = nullptr;
+  command_buffer_ = nullptr;
 }
 
 const std::shared_ptr<impeller::Context>& ComputePass::GetContext() const {
@@ -409,6 +428,11 @@ Dart_Handle InternalFlutterGpu_ComputePass_End(
     flutter::gpu::ComputePass* wrapper) {
   wrapper->End();
   return Dart_Null();
+}
+
+void InternalFlutterGpu_ComputePass_Dispose(
+    flutter::gpu::ComputePass* wrapper) {
+  wrapper->Dispose();
 }
 
 void InternalFlutterGpu_ComputePass_BindPipeline(

@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "flutter/fml/closure.h"
 #include "flutter/lib/gpu/context.h"
 #include "flutter/lib/gpu/device_buffer.h"
 #include "flutter/lib/gpu/export.h"
@@ -38,7 +39,15 @@ class CommandBuffer : public RefCountedDartWrappable<CommandBuffer> {
 
   /// Ends the open pass, then opens a pass of [kind] for [owner]. Returns the
   /// recording, or null if this command buffer was already submitted.
-  PassRecording* BeginPass(PassRecording::Kind kind, const void* owner);
+  ///
+  /// [on_end] runs once the pass ends, however that happens, unless
+  /// `ReleaseOwner` is called first.
+  PassRecording* BeginPass(PassRecording::Kind kind,
+                           const void* owner,
+                           fml::closure on_end = nullptr);
+
+  /// Forgets [owner], which is being destroyed. A pass it began stays open.
+  void ReleaseOwner(const void* owner);
 
   /// Ends the open pass if [owner] began it. Does nothing if it was already
   /// ended by a later command.
@@ -80,8 +89,15 @@ class CommandBuffer : public RefCountedDartWrappable<CommandBuffer> {
 
   ~CommandBuffer() override;
 
+  /// Lets go of the Dart wrapper. Drops the recorded work if it was never
+  /// submitted.
+  void Dispose();
+
  private:
   void EndOpenPass();
+
+  /// Hands the encoder to the replay thread to be dropped.
+  void DropEncoder();
 
   /// The recording for copies, which share a pass while they are consecutive.
   PassRecording* OpenBlitPass();
@@ -92,6 +108,7 @@ class CommandBuffer : public RefCountedDartWrappable<CommandBuffer> {
 
   PassRecording::Ptr open_pass_;
   const void* open_pass_owner_ = nullptr;
+  fml::closure open_pass_on_end_;
   std::vector<impeller::CommandBuffer::CompletionCallback>
       completion_callbacks_;
   bool submitted_ = false;
@@ -117,6 +134,10 @@ FLUTTER_GPU_EXPORT
 extern Dart_Handle InternalFlutterGpu_CommandBuffer_Submit(
     flutter::gpu::CommandBuffer* wrapper,
     Dart_Handle completion_callback);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_CommandBuffer_Dispose(
+    flutter::gpu::CommandBuffer* wrapper);
 
 FLUTTER_GPU_EXPORT
 extern Dart_Handle InternalFlutterGpu_CommandBuffer_CopyBufferToTexture(

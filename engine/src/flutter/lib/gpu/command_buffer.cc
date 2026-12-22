@@ -25,6 +25,10 @@ CommandBuffer::CommandBuffer(std::shared_ptr<impeller::Context> context,
       encoder_(std::make_shared<CommandBufferEncoder>(replay_queue_)) {}
 
 CommandBuffer::~CommandBuffer() {
+  DropEncoder();
+}
+
+void CommandBuffer::DropEncoder() {
   // Never submitted. The Impeller command buffer belongs to the replay thread.
   if (encoder_) {
     replay_queue_->Post(
@@ -32,15 +36,45 @@ CommandBuffer::~CommandBuffer() {
   }
 }
 
+void CommandBuffer::Dispose() {
+  if (!submitted_) {
+    submitted_ = true;
+    open_pass_.reset();
+    open_pass_owner_ = nullptr;
+    fml::closure on_end = std::move(open_pass_on_end_);
+    open_pass_on_end_ = nullptr;
+    if (on_end) {
+      on_end();
+    }
+    std::vector<impeller::CommandBuffer::CompletionCallback> callbacks =
+        std::move(completion_callbacks_);
+    completion_callbacks_.clear();
+    for (const auto& callback : callbacks) {
+      callback(impeller::CommandBuffer::Status::kError);
+    }
+    DropEncoder();
+  }
+  ClearDartWrapper();  // May delete this.
+}
+
 PassRecording* CommandBuffer::BeginPass(PassRecording::Kind kind,
-                                        const void* owner) {
+                                        const void* owner,
+                                        fml::closure on_end) {
   if (submitted_) {
     return nullptr;
   }
   EndOpenPass();
   open_pass_ = std::make_unique<PassRecording>(kind);
   open_pass_owner_ = owner;
+  open_pass_on_end_ = std::move(on_end);
   return open_pass_.get();
+}
+
+void CommandBuffer::ReleaseOwner(const void* owner) {
+  if (open_pass_owner_ == owner) {
+    open_pass_owner_ = nullptr;
+    open_pass_on_end_ = nullptr;
+  }
 }
 
 void CommandBuffer::EndPass(const void* owner) {
@@ -54,10 +88,15 @@ void CommandBuffer::EndOpenPass() {
     return;
   }
   open_pass_owner_ = nullptr;
+  fml::closure on_end = std::move(open_pass_on_end_);
+  open_pass_on_end_ = nullptr;
   replay_queue_->Post(fml::MakeCopyable(
       [encoder = encoder_, recording = std::move(open_pass_)]() mutable {
         encoder->Encode(std::move(recording));
       }));
+  if (on_end) {
+    on_end();
+  }
 }
 
 const std::shared_ptr<impeller::Context>& CommandBuffer::GetContext() const {
@@ -254,6 +293,11 @@ Dart_Handle InternalFlutterGpu_CommandBuffer_Submit(
     return tonic::ToDart("Failed to submit CommandBuffer");
   }
   return Dart_Null();
+}
+
+void InternalFlutterGpu_CommandBuffer_Dispose(
+    flutter::gpu::CommandBuffer* wrapper) {
+  wrapper->Dispose();
 }
 
 Dart_Handle InternalFlutterGpu_CommandBuffer_CopyBufferToTexture(

@@ -103,6 +103,10 @@ class BindingSet : public RefCountedDartWrappable<BindingSet> {
   /// reload replaces the reflection data the bindings resolved against.
   void Clear();
 
+  /// Drops every binding and the Dart wrapper. Passes that bound the set keep
+  /// what they recorded.
+  void Dispose();
+
   const std::vector<BufferBinding>& GetBufferBindings() const;
 
   const std::vector<TextureBinding>& GetTextureBindings() const;
@@ -169,6 +173,10 @@ extern bool InternalFlutterGpu_BindingSet_AddTexture(
 
 FLUTTER_GPU_EXPORT
 extern void InternalFlutterGpu_BindingSet_Clear(
+    flutter::gpu::BindingSet* wrapper);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_BindingSet_Dispose(
     flutter::gpu::BindingSet* wrapper);
 
 }  // extern "C"

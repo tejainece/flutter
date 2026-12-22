@@ -205,7 +205,9 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   // surface's image blank.
   void _checkPreviousPresentSubmitted() {
     final CommandBuffer? commandBuffer = _pendingPresentCommandBuffer;
-    if (commandBuffer != null && !commandBuffer.submitted) {
+    if (commandBuffer != null &&
+        !commandBuffer.submitted &&
+        !commandBuffer._disposed) {
       throw StateError(
         'The command buffer used to present the previous GpuSurfaceFrame was '
         'never submitted. Call commandBuffer.submit() after '

@@ -53,6 +53,9 @@ class ComputePass : public RefCountedDartWrappable<ComputePass> {
   /// nothing if a later command already ended it.
   void End();
 
+  /// Ends this pass and lets go of the Dart wrapper.
+  void Dispose();
+
   /// The context of the command buffer this pass records into. Null before
   /// `Begin`.
   const std::shared_ptr<impeller::Context>& GetContext() const;
@@ -108,6 +111,10 @@ class ComputePass : public RefCountedDartWrappable<ComputePass> {
   absl::Status ApplyBindings(const Shader& shader);
 
  private:
+  /// Lets go of everything only an open pass needs. Runs when the pass ends,
+  /// so that a pass Dart still holds keeps no GPU memory alive.
+  void ReleaseResources();
+
   /// A texture bound individually, with the sampler to read it with.
   struct TextureBinding {
     std::shared_ptr<const impeller::Texture> texture;
@@ -160,6 +167,10 @@ extern Dart_Handle InternalFlutterGpu_ComputePass_Begin(
 
 FLUTTER_GPU_EXPORT
 extern Dart_Handle InternalFlutterGpu_ComputePass_End(
+    flutter::gpu::ComputePass* wrapper);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_ComputePass_Dispose(
     flutter::gpu::ComputePass* wrapper);
 
 FLUTTER_GPU_EXPORT

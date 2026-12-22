@@ -12,6 +12,37 @@ base class Texture extends NativeFieldWrapperClass1 {
     return _valid;
   }
 
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed Texture.');
+    }
+  }
+
+  /// Frees the GPU memory of this texture without waiting for the garbage collector.
+  ///
+  /// GPU work that already uses the texture still finishes correctly, whether
+  /// or not it was submitted, and the memory is freed once it has. A [ui.Image]
+  /// from [asImage] keeps working until that image is disposed.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _valid = false;
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_Texture_Dispose',
+  )
+  external void _dispose();
+
   /// Returns the maximum number of mip levels Flutter GPU will allocate
   /// for a texture of the given [width] and [height].
   ///
@@ -233,6 +264,7 @@ base class Texture extends NativeFieldWrapperClass1 {
   /// Throws an exception if the write fails due to an internal error or if
   /// any of the parameters are out of range.
   void overwrite(ByteData sourceBytes, {int mipLevel = 0, int slice = 0}) {
+    _checkNotDisposed('Texture.overwrite()');
     _validateMipLevelAndSlice(mipLevel, slice);
     final int expectedSize = getMipLevelSizeInBytes(mipLevel);
     if (sourceBytes.lengthInBytes != expectedSize) {
@@ -265,6 +297,7 @@ base class Texture extends NativeFieldWrapperClass1 {
   }
 
   ui.Image asImage() {
+    _checkNotDisposed('Texture.asImage()');
     if (!enableShaderReadUsage) {
       throw Exception(
         'Only shader readable Flutter GPU textures can be used as UI Images',

@@ -32,6 +32,13 @@ class Texture : public RefCountedDartWrappable<Texture> {
 
   Dart_Handle AsImage() const;
 
+  /// The bytes of GPU memory the texture holds, for the garbage collector.
+  size_t GetAllocationSize() const;
+
+  /// Lets go of the texture and of the Dart wrapper, if there still is one.
+  /// Recordings and images that use the texture keep it alive.
+  void Dispose();
+
  private:
   std::shared_ptr<impeller::Texture> texture_;
 
@@ -74,6 +81,9 @@ extern bool InternalFlutterGpu_Texture_Overwrite(
 FLUTTER_GPU_EXPORT
 extern Dart_Handle InternalFlutterGpu_Texture_AsImage(
     flutter::gpu::Texture* wrapper);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_Texture_Dispose(flutter::gpu::Texture* wrapper);
 
 // Returns an Int32List describing the texture that backs the given ui.Image,
 // or an empty list if the image is not backed by a Flutter GPU compatible

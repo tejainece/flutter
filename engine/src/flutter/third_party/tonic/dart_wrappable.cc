@@ -44,7 +44,8 @@ Dart_Handle DartWrappable::CreateDartWrapper(DartState* dart_state) {
   return wrapper;
 }
 
-void DartWrappable::AssociateWithDartWrapper(Dart_Handle wrapper) {
+void DartWrappable::AssociateWithDartWrapper(Dart_Handle wrapper,
+                                             size_t external_bytes) {
   if (!dart_wrapper_.is_empty()) {
     // Any previously given out wrapper must have been GCed.
     TONIC_DCHECK(Dart_IsNull(dart_wrapper_.Get()));
@@ -59,7 +60,7 @@ void DartWrappable::AssociateWithDartWrapper(Dart_Handle wrapper) {
   this->RetainDartWrappableReference();  // Balanced in FinalizeDartWrapper.
 
   DartState* dart_state = DartState::Current();
-  dart_wrapper_.Set(dart_state, wrapper, this, sizeof(*this),
+  dart_wrapper_.Set(dart_state, wrapper, this, sizeof(*this) + external_bytes,
                     &FinalizeDartWrapper);
 }
 

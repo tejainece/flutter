@@ -25,7 +25,11 @@ IMPLEMENT_WRAPPERTYPEINFO(flutter_gpu, RenderPass);
 
 RenderPass::RenderPass() = default;
 
-RenderPass::~RenderPass() = default;
+RenderPass::~RenderPass() {
+  if (command_buffer_) {
+    command_buffer_->ReleaseOwner(this);
+  }
+}
 
 impeller::RenderTarget& RenderPass::GetRenderTarget() {
   pipeline_state_dirty_ = true;
@@ -77,14 +81,16 @@ void RenderPass::CaptureRenderTargetState() {
 }
 
 bool RenderPass::Begin(flutter::gpu::CommandBuffer& command_buffer) {
-  if (command_buffer_ || !render_target_.IsValid()) {
+  if (begun_ || !render_target_.IsValid()) {
     return false;
   }
   PassRecording* recording =
-      command_buffer.BeginPass(PassRecording::Kind::kRender, this);
+      command_buffer.BeginPass(PassRecording::Kind::kRender, this,
+                               [this]() { ReleaseResources(); });
   if (!recording) {
     return false;
   }
+  begun_ = true;
   recording->render_target = render_target_;
   command_buffer_ = fml::Ref(&command_buffer);
   CaptureRenderTargetState();
@@ -93,9 +99,22 @@ bool RenderPass::Begin(flutter::gpu::CommandBuffer& command_buffer) {
 }
 
 void RenderPass::End() {
-  if (command_buffer_) {
-    command_buffer_->EndPass(this);
+  // Ending the pass drops its reference to the command buffer.
+  if (fml::RefPtr<CommandBuffer> command_buffer = command_buffer_) {
+    command_buffer->EndPass(this);
   }
+}
+
+void RenderPass::Dispose() {
+  End();
+  ReleaseResources();
+  ClearDartWrapper();  // May delete this.
+}
+
+void RenderPass::ReleaseResources() {
+  render_target_ = impeller::RenderTarget();
+  pipeline_core_ = nullptr;
+  command_buffer_ = nullptr;
 }
 
 void RenderPass::SetPipeline(RenderPipeline* pipeline) {
@@ -441,6 +460,10 @@ Dart_Handle InternalFlutterGpu_RenderPass_End(
     flutter::gpu::RenderPass* wrapper) {
   wrapper->End();
   return Dart_Null();
+}
+
+void InternalFlutterGpu_RenderPass_Dispose(flutter::gpu::RenderPass* wrapper) {
+  wrapper->Dispose();
 }
 
 void InternalFlutterGpu_RenderPass_BindPipeline(

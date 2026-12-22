@@ -19,6 +19,10 @@ BindingSet::BindingSet() = default;
 
 BindingSet::~BindingSet() = default;
 
+void BindingSet::Dispose() {
+  ClearDartWrapper();  // May delete this.
+}
+
 // Whether a shader stage can take resource bindings from a render or compute
 // pass.
 static bool IsBindableStage(impeller::ShaderStage stage) {
@@ -224,4 +228,8 @@ bool InternalFlutterGpu_BindingSet_AddTexture(
 
 void InternalFlutterGpu_BindingSet_Clear(flutter::gpu::BindingSet* wrapper) {
   wrapper->Clear();
+}
+
+void InternalFlutterGpu_BindingSet_Dispose(flutter::gpu::BindingSet* wrapper) {
+  wrapper->Dispose();
 }

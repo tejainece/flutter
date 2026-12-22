@@ -115,12 +115,28 @@ void Surface::PruneTextureRecords() {
     if (!is_current && !matches_surface && !record->acquired &&
         !record->producer_pending.load() && !has_external_references) {
       record.reset();
+      if (i < frame_textures_.size()) {
+        frame_textures_[i] = nullptr;
+      }
     }
   }
 
   while (!records_.empty() && !records_.back()) {
     records_.pop_back();
   }
+}
+
+void Surface::WrapFrameTexture(size_t index, Dart_Handle texture_wrapper) {
+  if (frame_textures_.size() <= index) {
+    frame_textures_.resize(index + 1);
+  }
+  if (frame_textures_[index]) {
+    frame_textures_[index]->Dispose();
+  }
+  auto texture = fml::MakeRefCounted<Texture>(records_[index]->texture);
+  texture->AssociateWithDartWrapper(texture_wrapper,
+                                    texture->GetAllocationSize());
+  frame_textures_[index] = std::move(texture);
 }
 
 int Surface::AcquireNextFrame(Dart_Handle texture_wrapper) {
@@ -132,8 +148,7 @@ int Surface::AcquireNextFrame(Dart_Handle texture_wrapper) {
     }
     if (IsReusable(record, index)) {
       record->acquired = true;
-      auto texture = fml::MakeRefCounted<Texture>(record->texture);
-      texture->AssociateWithDartWrapper(texture_wrapper);
+      WrapFrameTexture(index, texture_wrapper);
       return static_cast<int>(index);
     }
     index++;
@@ -153,8 +168,7 @@ int Surface::AcquireNextFrame(Dart_Handle texture_wrapper) {
     index = records_.size() - 1u;
   }
 
-  auto texture = fml::MakeRefCounted<Texture>(record->texture);
-  texture->AssociateWithDartWrapper(texture_wrapper);
+  WrapFrameTexture(index, texture_wrapper);
   return static_cast<int>(index);
 }
 

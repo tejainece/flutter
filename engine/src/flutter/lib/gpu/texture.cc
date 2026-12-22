@@ -46,6 +46,31 @@ std::shared_ptr<impeller::Texture> Texture::GetTexture() {
   return texture_;
 }
 
+size_t Texture::GetAllocationSize() const {
+  if (!texture_) {
+    return 0;
+  }
+  const impeller::TextureDescriptor& desc = texture_->GetTextureDescriptor();
+  if (desc.storage_mode == impeller::StorageMode::kDeviceTransient) {
+    return 0;
+  }
+  const size_t faces =
+      desc.type == impeller::TextureType::kTextureCube ? 6u : 1u;
+  return desc.GetByteSizeOfAllMipLevels() *
+         static_cast<size_t>(desc.sample_count) *
+         static_cast<size_t>(desc.array_layer_count) * faces;
+}
+
+void Texture::Dispose() {
+  texture_.reset();
+  // A surface disposes the textures of its past frames, whose wrappers may
+  // have been collected already.
+  Dart_WeakPersistentHandle wrapper = dart_wrapper();
+  if (wrapper && !Dart_IsNull(Dart_HandleFromWeakPersistent(wrapper))) {
+    ClearDartWrapper();  // May delete this.
+  }
+}
+
 // Returns the size in pixels of the given dimension at `mip_level`, clamped
 // at 1, matching standard mip-chain semantics. The Dart-side helper
 // `Texture.getMipLevelSizeInBytes` uses the same `max(1, dim >> level)`
@@ -255,7 +280,7 @@ bool InternalFlutterGpu_Texture_Initialize(Dart_Handle wrapper,
   }
 
   auto res = fml::MakeRefCounted<flutter::gpu::Texture>(std::move(texture));
-  res->AssociateWithDartWrapper(wrapper);
+  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
 
   return true;
 }
@@ -275,6 +300,10 @@ bool InternalFlutterGpu_Texture_Overwrite(flutter::gpu::Texture* texture,
 
 Dart_Handle InternalFlutterGpu_Texture_AsImage(flutter::gpu::Texture* wrapper) {
   return wrapper->AsImage();
+}
+
+void InternalFlutterGpu_Texture_Dispose(flutter::gpu::Texture* wrapper) {
+  wrapper->Dispose();
 }
 
 Dart_Handle InternalFlutterGpu_Texture_ImageTextureInfo(
@@ -336,7 +365,7 @@ bool InternalFlutterGpu_Texture_InitializeFromImage(
     return false;
   }
   auto res = fml::MakeRefCounted<flutter::gpu::Texture>(std::move(texture));
-  res->AssociateWithDartWrapper(wrapper);
+  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
   return true;
 #else
   return false;

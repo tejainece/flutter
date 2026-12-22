@@ -71,12 +71,20 @@ class Surface : public RefCountedDartWrappable<Surface> {
 
   void PruneTextureRecords();
 
+  /// Wraps the texture of the record at [index] for a new frame. The texture
+  /// handed out for the record's last frame is disposed, so that reuse does
+  /// not wait for the garbage collector.
+  void WrapFrameTexture(size_t index, Dart_Handle texture_wrapper);
+
   Dart_Handle CreateImage(const sk_sp<DlImage>& image) const;
 
   std::shared_ptr<impeller::Context> context_;
   impeller::ISize size_;
   impeller::PixelFormat format_;
   std::vector<std::shared_ptr<TextureRecord>> records_;
+  // The texture last handed out for each record. Kept out of the records,
+  // which can be released off the UI thread.
+  std::vector<fml::RefPtr<Texture>> frame_textures_;
   std::optional<size_t> current_index_;
 
   FML_DISALLOW_COPY_AND_ASSIGN(Surface);

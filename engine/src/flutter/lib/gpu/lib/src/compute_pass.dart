@@ -100,6 +100,7 @@ base class ComputePass extends NativeFieldWrapperClass1
   /// a copy, or is submitted, so calling this is optional. Calling it on a pass
   /// that has already ended does nothing.
   void end() {
+    _checkNotDisposed('ComputePass.end()');
     if (_endedBy != null) {
       return;
     }
@@ -111,7 +112,38 @@ base class ComputePass extends NativeFieldWrapperClass1
     }
   }
 
+  bool _disposed = false;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed ComputePass.');
+    }
+  }
+
+  /// Frees what this pass holds without waiting for the garbage collector.
+  ///
+  /// Ends the pass if it is still open. The work it recorded still runs when
+  /// its command buffer is submitted.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    end();
+    _disposed = true;
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_ComputePass_Dispose',
+  )
+  external void _dispose();
+
   void _checkNotEnded() {
+    _checkNotDisposed('ComputePass');
     final String? endedBy = _endedBy;
     if (endedBy != null) {
       throw StateError('This ComputePass was ended by $endedBy.');
@@ -140,6 +172,7 @@ base class ComputePass extends NativeFieldWrapperClass1
   /// buffer access is undefined on the GPU, so these are checked here.
   void bindStorageBuffer(StorageBufferSlot slot, BufferView bufferView) {
     _checkNotEnded();
+    bufferView.buffer._checkNotDisposed('ComputePass.bindStorageBuffer()');
     final int storageBufferIndex = slot._validateView(
       bufferView,
       _gpuContext.minimumStorageBufferByteAlignment,
@@ -166,6 +199,7 @@ base class ComputePass extends NativeFieldWrapperClass1
   /// its buffer.
   void bindUniform(UniformSlot slot, BufferView bufferView) {
     _checkNotEnded();
+    bufferView.buffer._checkNotDisposed('ComputePass.bindUniform()');
     // The slot's index is resolved once and cached, so steady-state binds
     // pass an integer across the native boundary instead of the name.
     final int uniformStructIndex = slot._resolvedStructIndex;
@@ -202,6 +236,7 @@ base class ComputePass extends NativeFieldWrapperClass1
   }) {
     _checkNotEnded();
     sampler ??= SamplerOptions();
+    texture._checkNotDisposed('ComputePass.bindTexture()');
     _validateBindableTexture(texture);
     sampler._validate();
 
@@ -249,6 +284,7 @@ base class ComputePass extends NativeFieldWrapperClass1
         'bindSet slot must be in [0, $maxBindingSets)',
       );
     }
+    bindingSet._checkNotDisposed('ComputePass.bindSet()');
     bindingSet._syncReloadEpoch();
     _bindSet(bindingSet, slot);
   }

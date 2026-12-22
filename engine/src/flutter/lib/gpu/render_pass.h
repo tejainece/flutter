@@ -63,6 +63,9 @@ class RenderPass : public RefCountedDartWrappable<RenderPass> {
   /// nothing if a later command already ended it.
   void End();
 
+  /// Ends this pass and lets go of the Dart wrapper.
+  void Dispose();
+
   /// Binds the pipeline for subsequent draws. A null pipeline clears the
   /// binding, and draws fail until another one is bound.
   void SetPipeline(RenderPipeline* pipeline);
@@ -148,6 +151,10 @@ class RenderPass : public RefCountedDartWrappable<RenderPass> {
   PassRecording* GetRecordingForTesting() const { return GetRecording(); }
 
  private:
+  /// Lets go of everything only an open pass needs. Runs when the pass ends,
+  /// so that a pass Dart still holds keeps no GPU memory alive.
+  void ReleaseResources();
+
   /// The recording while this pass is the command buffer's open pass.
   PassRecording* GetRecording() const {
     return command_buffer_ ? command_buffer_->GetOpenPass(this) : nullptr;
@@ -163,9 +170,10 @@ class RenderPass : public RefCountedDartWrappable<RenderPass> {
   void RecordPipelineState(PassRecording& recording);
 
   impeller::RenderTarget render_target_;
-  // Set by `Begin`. A pass records only while the command buffer says it is
-  // the open pass, so nothing has to tell the pass when it ended.
+  // Set by `Begin` and cleared when the pass ends. A pass records only while
+  // the command buffer says it is the open pass.
   fml::RefPtr<CommandBuffer> command_buffer_;
+  bool begun_ = false;
   // The bound pipeline's core. The pipeline itself is wrapped by Dart, and
   // the leaf call that rebinds one can't be what releases a wrapped object.
   std::shared_ptr<const RenderPipeline::Core> pipeline_core_;
@@ -228,6 +236,10 @@ extern Dart_Handle InternalFlutterGpu_RenderPass_Begin(
 
 FLUTTER_GPU_EXPORT
 extern Dart_Handle InternalFlutterGpu_RenderPass_End(
+    flutter::gpu::RenderPass* wrapper);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_RenderPass_Dispose(
     flutter::gpu::RenderPass* wrapper);
 
 FLUTTER_GPU_EXPORT
