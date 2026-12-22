@@ -91,7 +91,7 @@ class PassReplayer {
 class ReplayQueue {
  public:
   /// The raster task runner of the current isolate, or null when there is none
-  /// (unit tests).
+  /// or it is also the UI task runner (tests).
   static fml::RefPtr<fml::TaskRunner> GetCurrentTaskRunner();
 
   ReplayQueue(std::shared_ptr<impeller::Context> context,

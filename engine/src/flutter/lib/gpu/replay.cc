@@ -309,7 +309,13 @@ fml::RefPtr<fml::TaskRunner> ReplayQueue::GetCurrentTaskRunner() {
   if (!dart_state) {
     return nullptr;
   }
-  return dart_state->GetTaskRunners().GetRasterTaskRunner();
+  const TaskRunners& task_runners = dart_state->GetTaskRunners();
+  if (task_runners.GetRasterTaskRunner() == task_runners.GetUITaskRunner()) {
+    // flutter_tester runs everything on one thread, where Picture.toImage
+    // draws at once. Posted work would then come after draws that need it.
+    return nullptr;
+  }
+  return task_runners.GetRasterTaskRunner();
 }
 
 // The fences the GPU has yet to pass, oldest first. Only touched on the
