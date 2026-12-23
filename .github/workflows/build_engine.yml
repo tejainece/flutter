@@ -33,7 +33,7 @@ jobs:
     strategy: &modes
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug", "profile", "release"]') }}
+        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug", "release"]') }}
     env:
       MODE: ${{ matrix.mode }}
       # The Xcode Flutter builds with: `sdk_version` in mac_host_engine.json.
@@ -106,6 +106,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     strategy: *modes
@@ -182,6 +183,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: false
     runs-on: windows-2022
     timeout-minutes: 355
     strategy: *modes
