@@ -33,7 +33,7 @@ jobs:
     strategy: &modes
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug", "release"]') }}
+        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug"]') }}
     env:
       MODE: ${{ matrix.mode }}
       # The Xcode Flutter builds with: `sdk_version` in mac_host_engine.json.
