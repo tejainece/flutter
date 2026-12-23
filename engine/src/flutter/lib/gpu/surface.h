@@ -49,6 +49,10 @@ class Surface : public RefCountedDartWrappable<Surface> {
 
   size_t GetBackingTextureCount() const;
 
+  /// Lets go of every texture and of the Dart wrapper. Images of presented
+  /// frames and recordings that use a frame keep its texture alive.
+  void Dispose();
+
  private:
   struct TextureRecord {
     TextureRecord(std::shared_ptr<impeller::Texture> texture,
@@ -136,6 +140,9 @@ extern Dart_Handle InternalFlutterGpu_Surface_Resize(
 FLUTTER_GPU_EXPORT
 extern int InternalFlutterGpu_Surface_GetBackingTextureCount(
     flutter::gpu::Surface* wrapper);
+
+FLUTTER_GPU_EXPORT
+extern void InternalFlutterGpu_Surface_Dispose(flutter::gpu::Surface* wrapper);
 
 }  // extern "C"
 

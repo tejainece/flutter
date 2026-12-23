@@ -28,9 +28,6 @@ class DeviceBuffer : public RefCountedDartWrappable<DeviceBuffer> {
   bool Overwrite(const tonic::DartByteData& source_bytes,
                  size_t destination_offset_in_bytes);
 
-  /// The bytes of GPU memory the buffer holds, for the garbage collector.
-  size_t GetAllocationSize() const;
-
   /// Lets go of the buffer and of the Dart wrapper. Recordings that use the
   /// buffer keep it alive.
   void Dispose();

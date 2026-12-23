@@ -55,21 +55,6 @@ std::shared_ptr<impeller::Texture> Texture::GetTexture() {
   return texture_;
 }
 
-size_t Texture::GetAllocationSize() const {
-  if (!texture_) {
-    return pending_ ? pending_->GetAllocationSize() : 0;
-  }
-  const impeller::TextureDescriptor& desc = texture_->GetTextureDescriptor();
-  if (desc.storage_mode == impeller::StorageMode::kDeviceTransient) {
-    return 0;
-  }
-  const size_t faces =
-      desc.type == impeller::TextureType::kTextureCube ? 6u : 1u;
-  return desc.GetByteSizeOfAllMipLevels() *
-         static_cast<size_t>(desc.sample_count) *
-         static_cast<size_t>(desc.array_layer_count) * faces;
-}
-
 void Texture::Dispose() {
   texture_.reset();
   pending_.reset();
@@ -194,11 +179,6 @@ class PendingImageTexture final : public PendingTexture {
     return image->CreateOuterWrapping();
   }
 
-  // |PendingTexture|
-  size_t GetAllocationSize() const override {
-    return image_->GetApproximateByteSize();
-  }
-
  private:
   const sk_sp<flutter::DlImage> image_;
 };
@@ -320,7 +300,7 @@ bool InternalFlutterGpu_Texture_Initialize(Dart_Handle wrapper,
   }
 
   auto res = fml::MakeRefCounted<flutter::gpu::Texture>(std::move(texture));
-  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
+  res->AssociateWithDartWrapper(wrapper);
 
   return true;
 }
@@ -431,7 +411,7 @@ bool InternalFlutterGpu_Texture_InitializeFromImage(
           std::move(image)));
   // Takes the texture now if it is there already.
   res->GetTexture();
-  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
+  res->AssociateWithDartWrapper(wrapper);
   return true;
 #else
   return false;

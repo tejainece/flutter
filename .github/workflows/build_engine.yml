@@ -1,8 +1,8 @@
 # Builds the Flutter engine for macOS, Linux and Windows. See spec.md.
 #
 # Copy to .github/workflows/ on an `ajanta-engine/...` branch of a Flutter fork.
-# Pushing the branch builds debug and profile. A single mode, or release, starts
-# from the Actions page once this file is also on the fork's default branch.
+# Pushing the branch builds every mode. A single mode starts from the Actions
+# page once this file is also on the fork's default branch.
 name: Build Ajanta engine
 
 on:
@@ -33,7 +33,7 @@ jobs:
     strategy: &modes
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug", "profile"]') }}
+        mode: ${{ fromJSON(inputs.mode && format('["{0}"]', inputs.mode) || '["debug", "profile", "release"]') }}
     env:
       MODE: ${{ matrix.mode }}
       # The Xcode Flutter builds with: `sdk_version` in mac_host_engine.json.

@@ -30,9 +30,6 @@ class PendingTexture {
 
   /// Wraps the picture as a new `ui.Image`.
   virtual Dart_Handle AsImage() const = 0;
-
-  /// The bytes of GPU memory the texture takes, estimated until it exists.
-  virtual size_t GetAllocationSize() const = 0;
 };
 
 class Texture : public RefCountedDartWrappable<Texture> {
@@ -60,9 +57,6 @@ class Texture : public RefCountedDartWrappable<Texture> {
                  uint32_t slice);
 
   Dart_Handle AsImage() const;
-
-  /// The bytes of GPU memory the texture holds, for the garbage collector.
-  size_t GetAllocationSize() const;
 
   /// Lets go of the texture and of the Dart wrapper, if there still is one.
   /// Recordings and images that use the texture keep it alive.

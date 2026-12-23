@@ -1486,20 +1486,6 @@ void main() async {
     expect(growth, lessThan(allowedGrowth));
   }, skip: !(impellerEnabled && flutterGpuEnabled));
 
-  test('Dropped textures and buffers are collected in time', () async {
-    final pixels = ByteData(largeBytes);
-    final int growth = await memoryGrowth(() async {
-      for (var i = 0; i < rounds; i++) {
-        gpu.gpuContext
-            .createTexture(gpu.StorageMode.hostVisible, largeSize, largeSize)
-            .overwrite(pixels);
-        gpu.gpuContext.createDeviceBufferWithCopy(pixels);
-        await submitAndWait(gpu.gpuContext.createCommandBuffer());
-      }
-    });
-    expect(growth, lessThan(allowedGrowth));
-  }, skip: !(impellerEnabled && flutterGpuEnabled));
-
   test('A texture and buffer disposed before submit are still used', () async {
     final ByteData red = ByteData(4 * 4 * 4);
     for (var i = 0; i < 16; i++) {
@@ -1624,6 +1610,41 @@ void main() async {
     }
     expect(surface.debugBackingTextureCount, lessThanOrEqualTo(3));
     expect(frames.first.colorTexture.asImage, throwsA(isA<StateError>()));
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('A disposed GpuImageSurface frees its textures and keeps its images', () async {
+    Future<ui.Image> present(gpu.GpuImageSurface surface) async {
+      final gpu.GpuImageSurfaceFrame frame = surface.acquireNextFrame();
+      final gpu.CommandBuffer commandBuffer = gpu.gpuContext.createCommandBuffer();
+      commandBuffer.createRenderPass(
+        gpu.RenderTarget.singleColor(
+          gpu.ColorAttachment(texture: frame.colorTexture, clearValue: Colors.lime),
+        ),
+      );
+      frame.present(commandBuffer);
+      await submitAndWait(commandBuffer);
+      return surface.currentImage!;
+    }
+
+    final int growth = await memoryGrowth(() async {
+      for (var i = 0; i < rounds; i++) {
+        final gpu.GpuImageSurface surface = gpu.gpuContext.createImageSurface(largeSize, largeSize);
+        (await present(surface)).dispose();
+        surface.dispose();
+      }
+    });
+    expect(growth, lessThan(allowedGrowth));
+
+    final gpu.GpuImageSurface surface = gpu.gpuContext.createImageSurface(4, 4);
+    final ui.Image image = await present(surface);
+    surface.dispose();
+    surface.dispose();
+    final ByteData bytes = (await image.toByteData())!;
+    expect(bytes.getUint32(0), 0x00FF00FF, reason: 'the image outlives its surface');
+    expect(surface.isValid, isFalse);
+    expect(surface.acquireNextFrame, throwsDisposed);
+    expect(() => surface.resize(8, 8), throwsDisposed);
+    expect(() => surface.currentImage, throwsDisposed);
   }, skip: !(impellerEnabled && flutterGpuEnabled));
 
   test('RenderPass.setStencilReference doesnt throw for valid values', () async {

@@ -40,10 +40,6 @@ bool DeviceBuffer::Overwrite(const tonic::DartByteData& source_bytes,
   return true;
 }
 
-size_t DeviceBuffer::GetAllocationSize() const {
-  return device_buffer_ ? device_buffer_->GetDeviceBufferDescriptor().size : 0;
-}
-
 void DeviceBuffer::Dispose() {
   device_buffer_.reset();
   ClearDartWrapper();  // May delete this.
@@ -73,7 +69,7 @@ bool InternalFlutterGpu_DeviceBuffer_Initialize(
 
   auto res =
       fml::MakeRefCounted<flutter::gpu::DeviceBuffer>(std::move(device_buffer));
-  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
+  res->AssociateWithDartWrapper(wrapper);
 
   return true;
 }
@@ -101,7 +97,7 @@ bool InternalFlutterGpu_DeviceBuffer_InitializeWithHostData(
 
   auto res =
       fml::MakeRefCounted<flutter::gpu::DeviceBuffer>(std::move(device_buffer));
-  res->AssociateWithDartWrapper(wrapper, res->GetAllocationSize());
+  res->AssociateWithDartWrapper(wrapper);
 
   return true;
 }

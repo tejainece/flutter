@@ -134,8 +134,7 @@ void Surface::WrapFrameTexture(size_t index, Dart_Handle texture_wrapper) {
     frame_textures_[index]->Dispose();
   }
   auto texture = fml::MakeRefCounted<Texture>(records_[index]->texture);
-  texture->AssociateWithDartWrapper(texture_wrapper,
-                                    texture->GetAllocationSize());
+  texture->AssociateWithDartWrapper(texture_wrapper);
   frame_textures_[index] = std::move(texture);
 }
 
@@ -246,6 +245,18 @@ std::optional<std::string> Surface::Resize(impeller::ISize size) {
   return std::nullopt;
 }
 
+void Surface::Dispose() {
+  for (const auto& texture : frame_textures_) {
+    if (texture) {
+      texture->Dispose();
+    }
+  }
+  frame_textures_.clear();
+  records_.clear();
+  current_index_.reset();
+  ClearDartWrapper();  // May delete this.
+}
+
 size_t Surface::GetBackingTextureCount() const {
   size_t count = 0;
   for (const auto& record : records_) {
@@ -334,4 +345,8 @@ Dart_Handle InternalFlutterGpu_Surface_Resize(flutter::gpu::Surface* wrapper,
 int InternalFlutterGpu_Surface_GetBackingTextureCount(
     flutter::gpu::Surface* wrapper) {
   return static_cast<int>(wrapper->GetBackingTextureCount());
+}
+
+void InternalFlutterGpu_Surface_Dispose(flutter::gpu::Surface* wrapper) {
+  wrapper->Dispose();
 }

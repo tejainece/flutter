@@ -107,6 +107,40 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
 
   final GpuContext _gpuContext;
 
+  bool _disposed = false;
+
+  /// Whether this surface can be used, which is until it is disposed.
+  bool get isValid => !_disposed;
+
+  /// Throws if this was disposed. [call] is what was about to use it.
+  void _checkNotDisposed(String call) {
+    if (_disposed) {
+      throw StateError('$call cannot use a disposed GpuImageSurface.');
+    }
+  }
+
+  /// Frees the textures of this surface without waiting for the garbage collector.
+  ///
+  /// Images from [currentImage] keep working until they are disposed, and GPU
+  /// work that already uses a frame still finishes correctly. The textures of
+  /// past frames are disposed.
+  ///
+  /// Any other use after this throws a [StateError]. Disposing twice does
+  /// nothing.
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _pendingPresentCommandBuffer = null;
+    _dispose();
+  }
+
+  @Native<Void Function(Pointer<Void>)>(
+    symbol: 'InternalFlutterGpu_Surface_Dispose',
+  )
+  external void _dispose();
+
   int _width;
   int _height;
   PixelFormat _format;
@@ -130,7 +164,10 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   /// This value is intended for diagnostics and tests. Applications should not
   /// branch on a particular count because the surface may grow the pool when
   /// Flutter or the GPU is still using older presented frames.
-  int get debugBackingTextureCount => _getBackingTextureCount();
+  int get debugBackingTextureCount {
+    _checkNotDisposed('GpuImageSurface.debugBackingTextureCount');
+    return _getBackingTextureCount();
+  }
 
   /// The most recently presented image, or null if no frame has been presented.
   ///
@@ -138,6 +175,7 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   /// image remains valid even if later calls to [acquireNextFrame] return a
   /// different backing texture.
   ui.Image? get currentImage {
+    _checkNotDisposed('GpuImageSurface.currentImage');
     final Object? result = _getCurrentImage();
     if (result == null) {
       return null;
@@ -152,6 +190,7 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   /// method throws if a frame is currently acquired and has not been presented
   /// or discarded.
   void resize(int width, int height) {
+    _checkNotDisposed('GpuImageSurface.resize()');
     _checkDimensions(width, height);
     final String? error = _resize(width, height);
     if (error != null) {
@@ -173,6 +212,7 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   /// one.
   @override
   GpuImageSurfaceFrame acquireNextFrame() {
+    _checkNotDisposed('GpuImageSurface.acquireNextFrame()');
     _checkPreviousPresentSubmitted();
     final Texture texture = Texture._surface(
       _gpuContext,
@@ -189,6 +229,7 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   }
 
   void _presentFrame(GpuImageSurfaceFrame frame, CommandBuffer commandBuffer) {
+    _checkNotDisposed('GpuSurfaceFrame.present()');
     final Object? result = _presentFrameNative(
       frame._textureIndex,
       commandBuffer,
@@ -218,6 +259,9 @@ final class GpuImageSurface extends NativeFieldWrapperClass1
   }
 
   void _discardFrame(GpuImageSurfaceFrame frame) {
+    if (_disposed) {
+      return;
+    }
     _discardFrameNative(frame._textureIndex);
   }
 

@@ -42,10 +42,7 @@ class DartWrappable {
   // Prefer constructing the object in Dart code and using
   // AssociateWithDartWrapper.
   Dart_Handle CreateDartWrapper(DartState* dart_state);
-  // |external_bytes| is memory the object holds beyond its own size. The
-  // garbage collector counts it until the wrapper is collected or cleared.
-  void AssociateWithDartWrapper(Dart_Handle wrappable,
-                                size_t external_bytes = 0);
+  void AssociateWithDartWrapper(Dart_Handle wrappable);
   void ClearDartWrapper();  // Warning: Might delete this.
   Dart_WeakPersistentHandle dart_wrapper() const {
     return dart_wrapper_.value();
