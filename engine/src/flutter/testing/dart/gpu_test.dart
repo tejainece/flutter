@@ -1516,11 +1516,139 @@ void main() async {
     expect(bytes.getUint32(0), 0xFF0000FF, reason: 'the image outlives its texture');
   }, skip: !(impellerEnabled && flutterGpuEnabled));
 
+  /// A buffer holding the vertices that the `ComputeTriangle` fixture writes.
+  Future<gpu.DeviceBuffer> computedVertices(double scale) async {
+    final gpu.ComputePipeline pipeline = await createComputePipeline('ComputeTriangle');
+    final gpu.DeviceBuffer vertices = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.hostVisible,
+      3 * 2 * 4,
+      readback: true,
+    );
+    final gpu.CommandBuffer commandBuffer = gpu.gpuContext.createCommandBuffer();
+    final gpu.ComputePass computePass = commandBuffer.createComputePass();
+    computePass.bindPipeline(pipeline);
+    computePass.bindUniform(
+      pipeline.shader.getUniformSlot('TriangleInfo'),
+      gpu.gpuContext.createHostBuffer().emplace(triangleInfo(scale)),
+    );
+    computePass.bindStorageBuffer(
+      pipeline.shader.getStorageBufferSlot('Vertices'),
+      wholeBuffer(vertices),
+    );
+    computePass.dispatch(1);
+    await submitAndWait(commandBuffer);
+    return vertices;
+  }
+
+  /// The vertices that the `ComputeTriangle` fixture writes at a scale of 1.
+  const computedTriangle = <double>[-1, -1, 3, -1, -1, 3];
+
+  test('DeviceBuffer.read returns what a compute shader wrote', () async {
+    if (skipUnlessComputeIsSupported()) {
+      return;
+    }
+    final gpu.DeviceBuffer vertices = await computedVertices(1.0);
+    final ByteData all = vertices.read();
+    final ByteData middle = vertices.read(offsetInBytes: 8, lengthInBytes: 8);
+    final ByteData rest = vertices.read(offsetInBytes: 16);
+    // The bytes are copies, so they outlive the buffer.
+    vertices.dispose();
+    expect(all.buffer.asFloat32List(), computedTriangle);
+    expect(middle.buffer.asFloat32List(), computedTriangle.sublist(2, 4));
+    expect(rest.buffer.asFloat32List(), computedTriangle.sublist(4));
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('DeviceBuffer.read returns what was copied from a texture', () async {
+    final gpu.Texture texture = gpu.gpuContext.createTexture(
+      gpu.StorageMode.hostVisible,
+      4,
+      4,
+      format: gpu.PixelFormat.r8g8b8a8UNormInt,
+    );
+    final pixels = Uint8List.fromList(List<int>.generate(4 * 4 * 4, (int i) => i));
+    texture.overwrite(pixels.buffer.asByteData());
+    final gpu.DeviceBuffer buffer = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.hostVisible,
+      pixels.length,
+      readback: true,
+    );
+    final gpu.CommandBuffer commandBuffer = gpu.gpuContext.createCommandBuffer();
+    commandBuffer.copyTextureToBuffer(gpu.TextureRegion(texture), wholeBuffer(buffer));
+    await submitAndWait(commandBuffer);
+    expect(buffer.read().buffer.asUint8List(), pixels);
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('DeviceBuffer.read returns what was overwritten', () async {
+    final gpu.DeviceBuffer buffer = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.hostVisible,
+      16,
+      readback: true,
+    );
+    final ByteData bytes = float32(<double>[1, 2, 3, 4]);
+    buffer.overwrite(bytes);
+    expect(buffer.read().buffer.asUint8List(), bytes.buffer.asUint8List());
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('DeviceBuffer.read does not wait for a picture being drawn', () async {
+    if (skipUnlessComputeIsSupported()) {
+      return;
+    }
+    final gpu.DeviceBuffer vertices = await computedVertices(1.0);
+    final drawTime = Stopwatch()..start();
+    final ui.Image image = undrawnImage(const ui.Color(0xFF00FF00), size: 1024, slow: true);
+    final readTime = Stopwatch()..start();
+    final ByteData bytes = vertices.read();
+    readTime.stop();
+    await image.toByteData();
+    drawTime.stop();
+    image.dispose();
+    expect(bytes.buffer.asFloat32List(), computedTriangle);
+    expect(readTime.elapsedMicroseconds, lessThan(drawTime.elapsedMicroseconds ~/ 2));
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
+  test('DeviceBuffer.read throws where it cannot read', () async {
+    final gpu.DeviceBuffer buffer = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.hostVisible,
+      16,
+      readback: true,
+    );
+    expect(buffer.read(offsetInBytes: 16).lengthInBytes, 0);
+    for (final (int offset, int length) in <(int, int)>[
+      (-1, 4),
+      (17, 0),
+      (0, 17),
+      (12, 8),
+      (0, -2),
+    ]) {
+      expect(
+        () => buffer.read(offsetInBytes: offset, lengthInBytes: length),
+        throwsException,
+        reason: 'offset $offset, length $length',
+      );
+    }
+
+    final gpu.DeviceBuffer notReadable = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.hostVisible,
+      16,
+    );
+    expect(notReadable.read, throwsException);
+    final gpu.DeviceBuffer onDevice = gpu.gpuContext.createDeviceBuffer(
+      gpu.StorageMode.devicePrivate,
+      16,
+    );
+    expect(onDevice.read, throwsException);
+    expect(
+      () => gpu.gpuContext.createDeviceBuffer(gpu.StorageMode.devicePrivate, 16, readback: true),
+      throwsException,
+    );
+  }, skip: !(impellerEnabled && flutterGpuEnabled));
+
   test('Using a disposed object throws', () async {
     final gpu.Texture texture = gpu.gpuContext.createTexture(gpu.StorageMode.hostVisible, 4, 4);
     final gpu.DeviceBuffer buffer = gpu.gpuContext.createDeviceBuffer(
       gpu.StorageMode.hostVisible,
       64,
+      readback: true,
     );
     texture.dispose();
     texture.dispose();
@@ -1531,6 +1659,7 @@ void main() async {
     expect(texture.asImage, throwsDisposed);
     expect(() => buffer.overwrite(ByteData(4)), throwsDisposed);
     expect(buffer.flush, throwsDisposed);
+    expect(buffer.read, throwsDisposed);
 
     final RenderPassState state = createSimpleRenderPass();
     final gpu.RenderPipeline pipeline = await createUnlitRenderPipeline();

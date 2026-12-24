@@ -171,17 +171,30 @@ base class GpuContext extends NativeFieldWrapperClass1 {
   /// The [storageMode] must be either [StorageMode.hostVisible] or
   /// [StorageMode.devicePrivate], otherwise an exception will be thrown.
   ///
+  /// Set [readback] to true to read the buffer with [DeviceBuffer.read]. It
+  /// requires [StorageMode.hostVisible], otherwise an exception will be thrown.
+  ///
   /// Throws an exception if the [DeviceBuffer] creation failed.
-  DeviceBuffer createDeviceBuffer(StorageMode storageMode, int sizeInBytes) {
+  DeviceBuffer createDeviceBuffer(
+    StorageMode storageMode,
+    int sizeInBytes, {
+    bool readback = false,
+  }) {
     if (storageMode == StorageMode.deviceTransient) {
       throw Exception(
         'DeviceBuffers cannot be set to StorageMode.deviceTransient',
+      );
+    }
+    if (readback && storageMode != StorageMode.hostVisible) {
+      throw Exception(
+        'DeviceBuffers with readback set to true must be host visible',
       );
     }
     DeviceBuffer result = DeviceBuffer._initialize(
       this,
       storageMode,
       sizeInBytes,
+      readback,
     );
     if (!result.isValid) {
       throw Exception('DeviceBuffer creation failed');

@@ -28,6 +28,10 @@ class DeviceBuffer : public RefCountedDartWrappable<DeviceBuffer> {
   bool Overwrite(const tonic::DartByteData& source_bytes,
                  size_t destination_offset_in_bytes);
 
+  /// Copies the bytes from `source_offset_in_bytes` on into `destination`.
+  bool Read(tonic::DartByteData& destination,
+            size_t source_offset_in_bytes) const;
+
   /// Lets go of the buffer and of the Dart wrapper. Recordings that use the
   /// buffer keep it alive.
   void Dispose();
@@ -52,7 +56,8 @@ extern bool InternalFlutterGpu_DeviceBuffer_Initialize(
     Dart_Handle wrapper,
     flutter::gpu::Context* gpu_context,
     int storage_mode,
-    int size_in_bytes);
+    int size_in_bytes,
+    bool readback);
 
 FLUTTER_GPU_EXPORT
 extern bool InternalFlutterGpu_DeviceBuffer_InitializeWithHostData(
@@ -65,6 +70,12 @@ extern bool InternalFlutterGpu_DeviceBuffer_Overwrite(
     flutter::gpu::DeviceBuffer* wrapper,
     Dart_Handle source_byte_data,
     int destination_offset_in_bytes);
+
+FLUTTER_GPU_EXPORT
+extern bool InternalFlutterGpu_DeviceBuffer_Read(
+    flutter::gpu::DeviceBuffer* wrapper,
+    Dart_Handle destination_byte_data,
+    int source_offset_in_bytes);
 
 FLUTTER_GPU_EXPORT
 extern bool InternalFlutterGpu_DeviceBuffer_Flush(

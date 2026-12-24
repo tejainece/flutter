@@ -4,6 +4,8 @@
 
 #include "flutter/lib/gpu/device_buffer.h"
 
+#include <cstring>
+
 #include "dart_api.h"
 #include "flutter/lib/gpu/formats.h"
 #include "fml/mapping.h"
@@ -40,6 +42,20 @@ bool DeviceBuffer::Overwrite(const tonic::DartByteData& source_bytes,
   return true;
 }
 
+bool DeviceBuffer::Read(tonic::DartByteData& destination,
+                        size_t source_offset_in_bytes) const {
+  const uint8_t* contents = device_buffer_->OnGetContents();
+  if (!contents) {
+    return false;
+  }
+  // Memory that isn't host coherent can hold stale bytes until this.
+  device_buffer_->Invalidate(
+      impeller::Range(source_offset_in_bytes, destination.length_in_bytes()));
+  std::memcpy(destination.data(), contents + source_offset_in_bytes,
+              destination.length_in_bytes());
+  return true;
+}
+
 void DeviceBuffer::Dispose() {
   device_buffer_.reset();
   ClearDartWrapper();  // May delete this.
@@ -56,10 +72,12 @@ bool InternalFlutterGpu_DeviceBuffer_Initialize(
     Dart_Handle wrapper,
     flutter::gpu::Context* gpu_context,
     int storage_mode,
-    int size_in_bytes) {
+    int size_in_bytes,
+    bool readback) {
   impeller::DeviceBufferDescriptor desc;
   desc.storage_mode = flutter::gpu::ToImpellerStorageMode(storage_mode);
   desc.size = size_in_bytes;
+  desc.readback = readback;
   auto device_buffer =
       gpu_context->GetContext().GetResourceAllocator()->CreateBuffer(desc);
   if (!device_buffer) {
@@ -108,6 +126,14 @@ bool InternalFlutterGpu_DeviceBuffer_Overwrite(
     int destination_offset_in_bytes) {
   return device_buffer->Overwrite(tonic::DartByteData(source_byte_data),
                                   destination_offset_in_bytes);
+}
+
+bool InternalFlutterGpu_DeviceBuffer_Read(
+    flutter::gpu::DeviceBuffer* device_buffer,
+    Dart_Handle destination_byte_data,
+    int source_offset_in_bytes) {
+  auto destination = tonic::DartByteData(destination_byte_data);
+  return device_buffer->Read(destination, source_offset_in_bytes);
 }
 
 bool InternalFlutterGpu_DeviceBuffer_Flush(

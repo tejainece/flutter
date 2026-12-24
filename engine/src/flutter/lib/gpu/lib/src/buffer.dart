@@ -69,20 +69,26 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
     GpuContext gpuContext,
     StorageMode storageMode,
     int sizeInBytes,
+    bool readback,
   ) : storageMode = storageMode,
-      sizeInBytes = sizeInBytes {
-    _valid = _initialize(gpuContext, storageMode.index, sizeInBytes);
+      sizeInBytes = sizeInBytes,
+      readback = readback {
+    _valid = _initialize(gpuContext, storageMode.index, sizeInBytes, readback);
   }
 
   /// Creates a new host visible DeviceBuffer with data copied from the host.
   DeviceBuffer._initializeWithHostData(GpuContext gpuContext, ByteData data)
     : storageMode = StorageMode.hostVisible,
-      sizeInBytes = data.lengthInBytes {
+      sizeInBytes = data.lengthInBytes,
+      readback = false {
     _valid = _initializeWithHostData(gpuContext, data);
   }
 
   final StorageMode storageMode;
   final int sizeInBytes;
+
+  /// Whether [read] can be used on this buffer.
+  final bool readback;
 
   void _bindAsVertexBuffer(
     RenderPass renderPass,
@@ -129,13 +135,14 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
   }
 
   /// Wrap with native counterpart.
-  @Native<Bool Function(Handle, Pointer<Void>, Int, Int)>(
+  @Native<Bool Function(Handle, Pointer<Void>, Int, Int, Bool)>(
     symbol: 'InternalFlutterGpu_DeviceBuffer_Initialize',
   )
   external bool _initialize(
     GpuContext gpuContext,
     int storageMode,
     int sizeInBytes,
+    bool readback,
   );
 
   /// Wrap with native counterpart.
@@ -182,6 +189,49 @@ base class DeviceBuffer extends NativeFieldWrapperClass1 {
     symbol: 'InternalFlutterGpu_DeviceBuffer_Overwrite',
   )
   external bool _overwrite(ByteData bytes, int destinationOffsetInBytes);
+
+  /// Returns a copy of a range of bytes of this buffer.
+  ///
+  /// This method can only be used if the buffer was created with `readback` set
+  /// to true. An exception will be thrown otherwise.
+  ///
+  /// The bytes are copied immediately, without waiting for the GPU. To read what
+  /// the GPU wrote, call this after the `completionCallback` of the
+  /// [CommandBuffer.submit] that wrote it reported success. Before that, the
+  /// bytes that work writes are undefined.
+  ///
+  /// If [lengthInBytes] is -1 (the default), the buffer is read from
+  /// [offsetInBytes] to its end.
+  ByteData read({int offsetInBytes = 0, int lengthInBytes = -1}) {
+    _checkNotDisposed('DeviceBuffer.read()');
+    if (!readback) {
+      throw Exception(
+        'DeviceBuffer.read can only be used with DeviceBuffers created with readback set to true',
+      );
+    }
+    if (offsetInBytes < 0 || offsetInBytes > sizeInBytes) {
+      throw Exception('offsetInBytes must be within the bounds of the buffer');
+    }
+    if (lengthInBytes < -1) {
+      throw Exception('lengthInBytes must be either positive or -1');
+    }
+    final int available = sizeInBytes - offsetInBytes;
+    if (lengthInBytes > available) {
+      throw Exception(
+        'The provided range must not be too large to fit within the buffer',
+      );
+    }
+    final bytes = ByteData(lengthInBytes == -1 ? available : lengthInBytes);
+    if (bytes.lengthInBytes > 0 && !_read(bytes, offsetInBytes)) {
+      throw Exception('DeviceBuffer.read failed');
+    }
+    return bytes;
+  }
+
+  @Native<Bool Function(Pointer<Void>, Handle, Int)>(
+    symbol: 'InternalFlutterGpu_DeviceBuffer_Read',
+  )
+  external bool _read(ByteData destination, int sourceOffsetInBytes);
 
   /// Flush the contents of the [DeviceBuffer] to the GPU.
   ///
