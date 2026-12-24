@@ -1,0 +1,117 @@
+# Builds Ajanta's engine on the latest Flutter every night. See spec.md.
+#
+# Copy to .github/workflows/ on the fork's default branch, with
+# build_engine.yml and retry_engine.yml.
+name: Nightly Ajanta engine
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-engine
+  cancel-in-progress: false
+
+env:
+  # The branch that holds Ajanta's engine changes.
+  CHANGES: ajanta-engine/3.52.0-1.0.pre-405-read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      flutter: ${{ steps.revisions.outputs.flutter }}
+      changes: ${{ steps.revisions.outputs.changes }}
+      tag: ${{ steps.revisions.outputs.tag }}
+      new: ${{ steps.revisions.outputs.new }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find the latest Flutter
+        id: revisions
+        run: |
+          flutter=$(gh api repos/flutter/flutter/commits/master --jq .sha)
+          changes=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CHANGES" --jq .sha)
+          base=$(gh api "repos/flutter/flutter/compare/master...$GITHUB_REPOSITORY_OWNER:$CHANGES" --jq .merge_base_commit.sha)
+          tag=engine-${flutter:0:12}-${changes:0:7}
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          new=true
+          if grep -qxF "$tag" <<< "$tags"; then new=false; fi
+          printf '%s\n' "flutter=$flutter" "changes=$changes" "base=$base" "tag=$tag" "new=$new" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Put Ajanta's changes on it
+        if: steps.revisions.outputs.new == 'true'
+        env:
+          FLUTTER: ${{ steps.revisions.outputs.flutter }}
+          CHANGED: ${{ steps.revisions.outputs.changes }}
+          BASE: ${{ steps.revisions.outputs.base }}
+        run: |
+          git init -q merge
+          cd merge
+          git remote add origin https://github.com/flutter/flutter.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch -q --depth 1 --filter=blob:none origin "$FLUTTER" "$BASE"
+          git fetch -q --depth 1 --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" "$CHANGED"
+          if ! merged=$(git merge-tree --write-tree --merge-base="$BASE" "$FLUTTER" "$CHANGED"); then
+            echo "$merged"
+            echo "::error::Ajanta's changes no longer fit Flutter $FLUTTER. Write them again as spec.md describes."
+            exit 1
+          fi
+          git diff --binary "$FLUTTER" "$merged" -- engine > ../changes.patch
+          git diff --stat "$FLUTTER" "$merged" -- engine
+          test -s ../changes.patch
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.revisions.outputs.new == 'true'
+        with:
+          name: changes
+          path: changes.patch
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.new == 'true'
+    uses: ./.github/workflows/build_engine.yml
+    with:
+      flutter: ${{ needs.prepare.outputs.flutter }}
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FLUTTER: ${{ needs.prepare.outputs.flutter }}
+      CHANGED: ${{ needs.prepare.outputs.changes }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: engine-*
+          path: builds
+
+      - name: Publish
+        run: |
+          cd builds
+          for system in macos-arm64 linux-x64 windows-x64; do
+            for mode in debug profile release; do
+              (cd "engine-$system-$mode" && zip -qr "../engine-$system-$mode.zip" .)
+            done
+          done
+          ls -l ./*.zip
+          cat > notes.md <<EOF
+          Flutter's engine with Ajanta's changes. Use it only with this Flutter revision.
+
+          - Flutter: https://github.com/flutter/flutter/commit/$FLUTTER
+          - Changes: https://github.com/$GITHUB_REPOSITORY/commit/$CHANGED
+          EOF
+          gh release create "$TAG" ./*.zip --repo "$GITHUB_REPOSITORY" --latest \
+            --title "Engine for Flutter ${FLUTTER:0:12}" --notes-file notes.md
